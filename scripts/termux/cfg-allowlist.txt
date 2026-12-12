@@ -1,0 +1,7 @@
+# Linux-only cfg gates that must NOT cover Android (file<TAB>trimmed line).
+# update.rs: self-update must not pick the glibc linux asset.
+# platform/linux.rs: logind (zbus) shutdown monitor; Android has no D-Bus.
+# platform/mod.rs: the no-op shutdown monitor Android relies on instead.
+src/update.rs	} else if cfg!(target_os = "linux") {
+src/platform/linux.rs	#[cfg(target_os = "linux")]
+src/platform/mod.rs	#[cfg(not(any(target_os = "linux", target_os = "macos")))]

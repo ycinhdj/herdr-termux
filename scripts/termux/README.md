@@ -1,6 +1,17 @@
 # herdr on Termux (Android, aarch64)
 
-Unofficial port. Builds a native bionic binary on the device itself.
+Unofficial port of [herdrdev/herdr](https://github.com/herdrdev/herdr). It is not supported upstream, so please don't report port issues there.
+
+## Install a release
+
+```bash
+curl -fLo $PREFIX/bin/herdr https://github.com/ycinhdj/herdr/releases/latest/download/herdr-android-aarch64
+chmod +x $PREFIX/bin/herdr && herdr --version
+```
+
+Release binaries are cross-built by [`termux.yml`](../../.github/workflows/termux.yml) with the Android NDK (API 29, aarch64). CI checks that they link only bionic system libraries and publishes a `.sha256` alongside each one. `herdr update` is disabled on Android; reinstall from Releases instead.
+
+## Build on the device
 
 ```bash
 pkg install rust curl python patch clang
@@ -31,11 +42,15 @@ Around 40 upstream tests fail on-device for environmental reasons, not behaviour
 - **`ndk-shim.sh`**: libghostty-vt's `pkg/android-ndk` wants an NDK layout. This builds one out of symlinks into Termux's own sysroot (`ndk-sysroot`, `libc++`, `/system/lib64` link-time libs). No 1.5 GB NDK download is needed.
 - **Dependency prefetch**: static Zig cannot resolve DNS on Android (it reads `/etc/resolv.conf`, which doesn't exist). The script downloads each package URL with curl and imports it with `zig fetch`.
 
-## Updating to a new upstream release
+## Branches, CI, and upstream sync
+
+- `master` mirrors upstream untouched; `termux` (the default branch) carries the port. `git diff $(cat scripts/termux/UPSTREAM_BASE) termux` shows the whole patch set.
+- `termux.yml` runs on every push and PR to `termux`: it checks the cfg gates (`check-cfg.sh`), runs rustfmt, cross-builds, and verifies the binary. Pushing a `termux-vX.Y.Z-N` tag publishes a GitHub Release. Upstream's own workflows are disabled in this fork.
+- `termux-sync.yml` runs weekly. When upstream tags a newer stable release, it merges it into `sync/vX.Y.Z` and opens a PR into `termux`. GitHub's built-in token cannot push upstream's workflow-file changes, so either add a `TERMUX_SYNC_TOKEN` secret (a fine-grained PAT with contents, pull-requests and workflows write) or, when the job fails and GitHub emails you, run on the phone:
 
 ```bash
-git fetch upstream --tags
-git rebase --onto vX.Y.Z vOLD termux   # re-run the cfg sed if new linux gates appear
-grep -rn 'target_os = "linux"' src | grep -v android   # should list only intentional ones
-scripts/termux/build.sh --install
+scripts/termux/sync.sh --push     # merge newest upstream, check, build, install, push
+git tag termux-vX.Y.Z-1 && git push origin termux-vX.Y.Z-1
 ```
+
+`check-cfg.sh` fails if upstream adds a `target_os = "linux"` gate that doesn't also cover Android. Widen it, or add it to `cfg-allowlist.txt` if it really must stay Linux-only.
