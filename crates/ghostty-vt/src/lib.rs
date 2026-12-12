@@ -8,7 +8,23 @@
     clippy::all,
     rustdoc::all
 )]
+#[cfg(target_pointer_width = "64")]
 pub mod bindings;
+
+// The committed bindings carry bindgen layout checks for 64-bit targets only;
+// 32-bit targets compile a copy without them (see build.rs).
+#[allow(
+    dead_code,
+    non_camel_case_types,
+    non_snake_case,
+    non_upper_case_globals,
+    clippy::all,
+    rustdoc::all
+)]
+#[cfg(not(target_pointer_width = "64"))]
+pub mod bindings {
+    include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
+}
 
 use std::cell::Cell;
 use std::collections::hash_map::DefaultHasher;

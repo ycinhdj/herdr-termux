@@ -1818,7 +1818,9 @@ pub const Page = struct {
         /// The alignment of the block's start: the largest alignment any
         /// member requires, so that the member offsets above don't depend
         /// on where the block is placed.
-        pub const alignment = @max(
+        // usize, not @max's narrowed type: on 32-bit x86 the maximum is 4 (u3),
+        // and `@sizeOf(Cell) % alignment` below would then fail to compile.
+        pub const alignment: usize = @max(
             StyleSet.base_align.toByteUnits(),
             GraphemeAlloc.base_align.toByteUnits(),
             GraphemeMap.base_align.toByteUnits(),

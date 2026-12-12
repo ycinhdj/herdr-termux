@@ -9,18 +9,25 @@
 set -eu
 
 REPO=ycinhdj/herdr-termux
-ASSET=herdr-android-aarch64
 
 say() { printf 'herdr-termux: %s\n' "$*"; }
 die() { say "$*" >&2; exit 1; }
 
-[ -n "${PREFIX:-}" ] && [ -d "$PREFIX/bin" ] && [ -x /system/bin/linker64 ] \
+[ -n "${PREFIX:-}" ] && [ -d "$PREFIX/bin" ] && [ -e /system/bin/linker ] \
   || die "this installer is for Termux on Android; elsewhere use https://herdr.dev/install.sh"
-case "$(uname -m)" in
-  aarch64 | arm64) ;;
-  *) die "only aarch64 builds are published (this device is $(uname -m))" ;;
-esac
 command -v curl >/dev/null 2>&1 || die "curl is missing: pkg install curl"
+
+# Termux's own architecture (what its packages are built for), which is also
+# right for a 32-bit Termux on a 64-bit phone, where uname reports the kernel.
+arch=$(dpkg --print-architecture 2>/dev/null || uname -m)
+case "$arch" in
+  aarch64 | arm64) arch=aarch64 ;;
+  arm | armv7l | armv8l) arch=arm ;;
+  x86_64 | amd64) arch=x86_64 ;;
+  i686 | i386) arch=i686 ;;
+  *) die "no build for this architecture ($arch)" ;;
+esac
+ASSET=herdr-android-$arch
 
 channel=${HERDR_TERMUX_CHANNEL:-stable}
 if [ -n "${HERDR_TERMUX_VERSION:-}" ]; then
@@ -45,8 +52,9 @@ fi
 tmp=$(mktemp -d "${TMPDIR:-$PREFIX/tmp}/herdr-install.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
-say "downloading ${tag:-latest stable release}"
-curl -fsSL "$url/$ASSET" -o "$tmp/$ASSET"
+say "downloading ${tag:-latest stable release} ($arch)"
+curl -fsSL "$url/$ASSET" -o "$tmp/$ASSET" \
+  || die "${tag:-the latest release} has no $arch build ($ASSET)"
 curl -fsSL "$url/$ASSET.sha256" -o "$tmp/$ASSET.sha256"
 (cd "$tmp" && sha256sum -c "$ASSET.sha256" >/dev/null 2>&1) \
   || die "checksum mismatch; nothing was installed"

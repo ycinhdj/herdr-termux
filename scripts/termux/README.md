@@ -1,4 +1,4 @@
-# herdr on Termux (Android, aarch64)
+# herdr on Termux (Android)
 
 Unofficial port of [herdrdev/herdr](https://github.com/herdrdev/herdr). It is not supported upstream, so please don't report port issues there.
 
@@ -8,7 +8,7 @@ Unofficial port of [herdrdev/herdr](https://github.com/herdrdev/herdr). It is no
 curl -fsSL https://raw.githubusercontent.com/ycinhdj/herdr-termux/termux/scripts/termux/install.sh | sh
 ```
 
-Release binaries are cross-built by [`termux.yml`](../../.github/workflows/termux.yml) with the Android NDK (API 29, aarch64). CI checks that they link only bionic system libraries and publishes a `.sha256` alongside each one; `install.sh` verifies it. `herdr update` is disabled on Android; reinstall from Releases instead.
+Release binaries are cross-built by [`termux.yml`](../../.github/workflows/termux.yml) with the Android NDK (API 29) for all four Termux architectures (`aarch64`, `arm`, `x86_64`, `i686`), as assets named `herdr-android-<arch>` after `dpkg --print-architecture`. CI checks that they link only bionic system libraries and publishes a `.sha256` alongside each one; `install.sh` verifies it. `herdr update` is disabled on Android; reinstall from Releases instead.
 
 ## Build on the device
 
@@ -17,7 +17,7 @@ pkg install rust curl python patch clang
 scripts/termux/build.sh --install     # -> $PREFIX/bin/herdr
 ```
 
-First run: about 10–15 min on a recent phone. Later runs are incremental.
+First run: about 10–15 min on a recent phone. Later runs are incremental. The on-device toolchain setup (Zig download, NDK shim) is written for `aarch64`; other architectures use the CI builds.
 
 ## What the port changes
 
@@ -25,6 +25,8 @@ First run: about 10–15 min on a recent phone. Later runs are incremental.
 |---|---|
 | `crates/ghostty-vt/build.rs`: map `*-linux-android` → Zig target | upstream panics on any target not in its table |
 | `target_os = "linux"` → `any(linux, android)` across `src/` | Rust treats Android as its own OS; without this herdr falls back to `platform/fallback.rs`, which stubs out `/proc` foreground-process, cwd, and session detection (that is, agent detection) |
+| `crates/ghostty-vt`: 32-bit builds compile the bindings without bindgen's layout checks | the committed bindings are generated on a 64-bit host, so their size/offset checks only hold there; bindgen emits identical declarations for all four Android targets, and `build.rs` refuses bindings with target-sized blobs |
+| `vendor/libghostty-vt` `page.zig`: `MetaLayout.alignment` typed `usize` | Zig narrows the comptime `@max` to `u3` on 32-bit x86 (alignment 4), which breaks a comptime assert; also unfixed in Ghostty `main` |
 | `platform/linux.rs`: logind shutdown hook stays `linux`-only | Android has no system D-Bus; `platform/mod.rs`'s no-op is used instead |
 | `update.rs`: Android reports OS `android` | stops `herdr update` from replacing this build with the glibc `linux-aarch64` release |
 | `platform/linux.rs`: ppid-scan fallback for child processes | Android kernels lack `CONFIG_PROC_CHILDREN` (no `/proc/<pid>/task/<tid>/children`), so agents behind wrappers were invisible |
