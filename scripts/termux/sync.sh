@@ -11,7 +11,8 @@ cd "$ROOT"
 [ "$(git branch --show-current)" = termux ] || { echo "switch to the termux branch first" >&2; exit 1; }
 [ -z "$(git status --porcelain)" ] || { echo "working tree is not clean" >&2; exit 1; }
 git remote get-url upstream >/dev/null 2>&1 || git remote add upstream https://github.com/herdrdev/herdr.git
-git fetch --quiet --tags upstream
+# Release tags only; upstream's preview-* tags stay out of this repo.
+git fetch --quiet --no-tags upstream '+refs/tags/v*:refs/tags/v*'
 
 base=$(cat scripts/termux/UPSTREAM_BASE)
 latest=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
