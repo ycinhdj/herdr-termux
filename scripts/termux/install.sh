@@ -13,7 +13,7 @@ REPO=ycinhdj/herdr-termux
 say() { printf 'herdr-termux: %s\n' "$*"; }
 die() { say "$*" >&2; exit 1; }
 
-[ -n "${PREFIX:-}" ] && [ -d "$PREFIX/bin" ] && [ -e /system/bin/linker ] \
+[ -n "${PREFIX:-}" ] && [ -d "$PREFIX/bin" ] && [ -d /system/bin ] \
   || die "this installer is for Termux on Android; elsewhere use https://herdr.dev/install.sh"
 command -v curl >/dev/null 2>&1 || die "curl is missing: pkg install curl"
 
@@ -21,12 +21,14 @@ command -v curl >/dev/null 2>&1 || die "curl is missing: pkg install curl"
 # right for a 32-bit Termux on a 64-bit phone, where uname reports the kernel.
 arch=$(dpkg --print-architecture 2>/dev/null || uname -m)
 case "$arch" in
-  aarch64 | arm64) arch=aarch64 ;;
-  arm | armv7l | armv8l) arch=arm ;;
-  x86_64 | amd64) arch=x86_64 ;;
-  i686 | i386) arch=i686 ;;
+  aarch64 | arm64) arch=aarch64 linker=linker64 ;;
+  arm | armv7l | armv8l) arch=arm linker=linker ;;
+  x86_64 | amd64) arch=x86_64 linker=linker64 ;;
+  i686 | i386) arch=i686 linker=linker ;;
   *) die "no build for this architecture ($arch)" ;;
 esac
+# 64-bit-only devices ship no 32-bit linker, and vice versa.
+[ -e "/system/bin/$linker" ] || die "this device cannot run $arch programs (no /system/bin/$linker)"
 ASSET=herdr-android-$arch
 
 channel=${HERDR_TERMUX_CHANNEL:-stable}
