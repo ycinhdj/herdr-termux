@@ -17,6 +17,12 @@ First run: about 10–15 min on a recent phone. Later runs are incremental.
 | `target_os = "linux"` → `any(linux, android)` across `src/` | Rust treats Android as its own OS; without this herdr falls back to `platform/fallback.rs`, which stubs out `/proc` foreground-process, cwd, and session detection (that is, agent detection) |
 | `platform/linux.rs`: logind shutdown hook stays `linux`-only | Android has no system D-Bus; `platform/mod.rs`'s no-op is used instead |
 | `update.rs`: Android reports OS `android` | stops `herdr update` from replacing this build with the glibc `linux-aarch64` release |
+| `platform/linux.rs`: ppid-scan fallback for child processes | Android kernels lack `CONFIG_PROC_CHILDREN` (no `/proc/<pid>/task/<tid>/children`), so agents behind wrappers were invisible |
+| `platform/unix_common.rs`: SSH control sockets in `$HOME/.h` | no root-owned sticky `/tmp` on Android, and Termux paths overflow the 103-byte socket path budget |
+
+## Known test noise on Android
+
+Around 40 upstream tests fail on-device for environmental reasons, not behaviour: they hardcode `/tmp` or `/var/tmp` (absent on Android), use `exec -a codex sleep` (Termux's multicall coreutils rejects an unknown `argv[0]`), or are timing-sensitive under full parallel load.
 
 ## Toolchain workarounds (build.sh)
 
