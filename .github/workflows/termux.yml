@@ -4,7 +4,7 @@
 # `termux-preview` (follows upstream preview-* builds). Releases are named
 # termux-<upstream base>-<N>: stable = latest release, preview = pre-release.
 #   - a push to either branch whose upstream base has no release yet publishes -1
-#   - every automatic preview publish (termux-channel.yml) publishes the next N
+#   - every automatic sync publish (termux-channel.yml) publishes the next N
 #   - re-release stable port fixes by pushing a tag, e.g. termux-v0.9.5-2
 #
 # Assets, per Termux architecture (dpkg --print-architecture), from
@@ -107,7 +107,7 @@ jobs:
           if [ "$IS_CALL" != true ] && [ "$GITHUB_REF_TYPE" = tag ]; then
             release=true tag=$GITHUB_REF_NAME                # manual re-release
           elif [ "$INPUT_RELEASE" = true ]; then
-            release=true tag="termux-$base-$((last + 1))"    # sync publish (preview)
+            release=true tag="termux-$base-$((last + 1))"    # sync publish
           elif [ "$IS_CALL" != true ] && [ "$GITHUB_EVENT_NAME" = push ] && [ "$last" = 0 ]; then
             release=true tag="termux-$base-1"                # first build on a new upstream base
           fi

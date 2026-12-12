@@ -5,9 +5,9 @@
 #             merge them onto sync/<channel>/<label> with real history
 #             (scripts/termux/merge-upstream.sh keeps this fork's .github).
 #   build   - termux.yml on that branch; its result is posted as a commit status.
-#   finish  - preview: fast-forward termux-preview, which then releases.
-#             stable: open a PR into termux; merging it releases.
-#             Conflicts or a failed build: a draft PR to fix by hand.
+#   finish  - green: fast-forward the channel branch and publish its release
+#             (stable termux-vX.Y.Z-1 as latest, preview the next pre-release).
+#             Conflicts or a red build: a draft PR, the only step left to a human.
 name: termux-channel
 
 on:
@@ -112,7 +112,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Publish, or open a PR
+      - name: Publish, or open a PR if that is not possible
         id: finish
         env:
           CHANNEL: ${{ inputs.channel }}
@@ -140,20 +140,17 @@ jobs:
             exit 0
           fi
 
-          if [ "$CHANNEL" = preview ]; then
-            # Preview publishes without review: fast-forward and release.
-            if git merge-base --is-ancestor "origin/$TARGET" "$sha" \
-              && git push --quiet origin "$sha:refs/heads/$TARGET"; then
-              git push --quiet origin --delete "$BRANCH"
-              echo "published=true" >> "$GITHUB_OUTPUT"
-              echo "termux-preview now at $sha ($LABEL)"
-            else
-              pr "" "sync(preview): $LABEL" \
-                "Builds green, but \`termux-preview\` could not be fast-forwarded automatically (it moved, or the merge changes workflow files, which the built-in token may not push). Merge this PR to publish."
-            fi
+          # Green: fast-forward the channel branch, then the release job publishes.
+          if git merge-base --is-ancestor "origin/$TARGET" "$sha" \
+            && git push --quiet origin "$sha:refs/heads/$TARGET"; then
+            git push --quiet origin --delete "$BRANCH"
+            echo "published=true" >> "$GITHUB_OUTPUT"
+            echo "$TARGET now at $sha ($LABEL)"
           else
-            pr "" "sync(stable): upstream $LABEL" \
-              "Merges upstream [\`$LABEL\`](https://github.com/herdrdev/herdr/releases/tag/$LABEL) into \`termux\` with real history (this fork's \`.github\` kept). Cross-build is green: $RUN_URL. Merging publishes \`termux-$LABEL-1\` automatically."
+            # A push by GITHUB_TOKEN does not trigger termux.yml, so merging this PR
+            # by hand publishes through the normal push path.
+            pr "" "sync($CHANNEL): $LABEL" \
+              "Builds green ($RUN_URL), but \`$TARGET\` could not be fast-forwarded automatically (it moved, or the merge changes workflow files, which the built-in token may not push). Merge this PR to publish."
           fi
 
   release:
@@ -163,6 +160,6 @@ jobs:
       contents: write
     uses: ./.github/workflows/termux.yml
     with:
-      ref: termux-preview
-      channel: preview
+      ref: ${{ needs.merge.outputs.target }}
+      channel: ${{ inputs.channel }}
       release: true

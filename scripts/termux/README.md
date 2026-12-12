@@ -57,9 +57,8 @@ Around 40 upstream tests fail on-device for environmental reasons, not behaviour
 - This fork owns `.github/`: its own CI, issue templates and README. Merges drop upstream's `.github`, which also keeps the merged tree's workflows unchanged, so GitHub's built-in token may push it and no extra token is needed.
 - `termux.yml` runs on every push and PR to either branch: `check-cfg.sh`, rustfmt, the cross-build, and the binary check. A push whose upstream base has no release yet publishes `termux-<base>-1`. Re-release port fixes on stable by pushing the next tag, e.g. `termux-v0.9.5-2`.
 - `termux-sync.yml` runs daily, once per channel (`termux-channel.yml`): merge onto `sync/<channel>/<label>`, build it, then
-  - preview: fast-forward `termux-preview` and publish the next pre-release, with no review step;
-  - stable: open a PR into `termux` with the build posted as a status; merging it publishes the release.
-  - Conflicts or a red build open a draft PR instead, with the conflict markers committed on the branch.
+  - green: fast-forward the channel branch and publish its release (stable as latest, preview as pre-release), with no review step;
+  - conflicts or a red build: a draft PR on the sync branch, with any conflict markers committed there. This is the only case that needs a human.
 - To do the same by hand on the phone (it also rebuilds and installs), check out the channel branch and run:
 
 ```bash

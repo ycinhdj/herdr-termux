@@ -1,7 +1,9 @@
 # Daily: keep both channels on upstream (see termux-channel.yml for the steps).
-#   stable  (termux)         <- upstream releases vX.Y.Z, via a PR you merge
-#   preview (termux-preview) <- upstream preview-* builds and termux's port
-#                               changes, published automatically when green
+#   stable  (termux)         <- upstream releases vX.Y.Z
+#   preview (termux-preview) <- upstream preview-* builds and termux's port changes
+# Both publish automatically when the cross-build is green; only conflicts or a
+# red build open a (draft) PR. Preview runs after stable, so a new stable port
+# state reaches preview in the same run.
 # Everything runs on GITHUB_TOKEN; needs "Allow GitHub Actions to create and
 # approve pull requests".
 name: termux-sync
@@ -33,7 +35,8 @@ jobs:
       channel: stable
 
   preview:
-    if: github.event_name == 'schedule' || inputs.channel != 'stable'
+    needs: stable
+    if: always() && (github.event_name == 'schedule' || inputs.channel != 'stable')
     uses: ./.github/workflows/termux-channel.yml
     with:
       channel: preview
