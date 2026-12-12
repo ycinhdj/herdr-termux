@@ -65,6 +65,11 @@ signal-hook = "0.3"
 zbus = { version = "5.19", default-features = false, features = ["tokio"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+# AsyncFd for the pidfd child wait (src/pty/backend/linux.rs). On Linux, tokio's
+# "net" feature only arrives through zbus, which Android does not build.
+tokio = { version = "1", features = ["net"] }
+
 [target.'cfg(windows)'.dependencies]
 # UTF-16 SDDL input for interprocess security descriptors.
 widestring = "1.2"
