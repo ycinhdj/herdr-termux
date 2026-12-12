@@ -106,6 +106,7 @@ jobs:
 
           title="sync: import upstream $latest"
           [ -z "$test_ref" ] || title="[test, do not merge] $title (upstream $test_ref)"
-          gh pr create $draft --base termux --head "$branch" \
+          # --repo matters: in a fork, gh otherwise targets the parent repository.
+          gh pr create --repo "$GITHUB_REPOSITORY" $draft --base termux --head "$branch" \
             --title "$title" --body-file pr-body.md
-          gh workflow run termux.yml --ref "$branch"
+          gh workflow run termux.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
