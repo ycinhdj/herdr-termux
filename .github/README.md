@@ -48,7 +48,7 @@ Everything else works as upstream documents: [quick start](https://herdr.dev/doc
 
 Release binaries are cross-built by GitHub Actions with the Android NDK ([`termux.yml`](workflows/termux.yml)) and checked to link only bionic system libraries. You can also build on the phone itself with [`scripts/termux/build.sh`](../scripts/termux/build.sh). [`scripts/termux/README.md`](../scripts/termux/README.md) explains every patch and toolchain workaround (Zig 0.16 on Android, SELinux, the missing `/proc` children file, and so on).
 
-`termux` (stable) follows upstream releases and `termux-preview` follows upstream previews, both by real merges, so the history is upstream's plus the port. A daily workflow merges new upstream builds: preview publishes automatically once it builds green, stable arrives as a PR. Found a Termux-specific bug? [Open an issue](https://github.com/ycinhdj/herdr-termux/issues/new/choose).
+`termux` (stable) follows upstream releases and `termux-preview` follows upstream previews, both by real merges, so the history is upstream's plus the port. A daily workflow merges new upstream builds: both channels publish automatically once they build green. Found a Termux-specific bug? [Open an issue](https://github.com/ycinhdj/herdr-termux/issues/new/choose).
 
 ## uninstall
 
