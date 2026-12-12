@@ -184,7 +184,8 @@ jobs:
             echo "Unofficial port, not supported by upstream. \`herdr update\` is disabled on Android; re-run the installer to update."
             echo
             echo "### Port patches on top of $BASE"
-            git log --no-merges --format='- %s' "refs/upstream-tags/$BASE..HEAD"
+            # Upstream cuts releases on side branches, so exclude every upstream tag.
+            git log --no-merges --format='- %s' HEAD --not --glob='refs/upstream-tags/*'
           } > dist/RELEASE_NOTES.md
           cat dist/RELEASE_NOTES.md
 
