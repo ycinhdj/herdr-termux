@@ -3616,7 +3616,10 @@ mod tests {
     #[test]
     fn platform_target_is_known() {
         let (os, arch) = platform_target();
-        assert!(os == "linux" || os == "macos", "os: {os}");
+        assert!(
+            os == "linux" || os == "macos" || os == "android",
+            "os: {os}"
+        );
         assert!(arch == "x86_64" || arch == "aarch64", "arch: {arch}");
     }
 
