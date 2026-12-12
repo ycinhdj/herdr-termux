@@ -557,10 +557,64 @@ fn process_task_children(pid: u32, tid: u32, budget: &mut ForegroundScanBudget) 
     if budget.child_bytes == 0 || budget.child_pids == 0 {
         return Vec::new();
     }
+    if !kernel_has_proc_children() {
+        // The ppid scan already returns every child of the process, so answer
+        // once per process rather than once per thread.
+        return if tid == pid {
+            process_children_by_ppid(pid, budget)
+        } else {
+            Vec::new()
+        };
+    }
     let Ok(file) = std::fs::File::open(format!("/proc/{pid}/task/{tid}/children")) else {
         return Vec::new();
     };
     read_bounded_pid_list(file, budget)
+}
+
+/// `/proc/<pid>/task/<tid>/children` needs CONFIG_PROC_CHILDREN, which stock
+/// Android kernels (Termux) and some minimal Linux kernels leave out.
+fn kernel_has_proc_children() -> bool {
+    static HAS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HAS.get_or_init(|| {
+        let pid = std::process::id();
+        std::path::Path::new(&format!("/proc/{pid}/task/{pid}/children")).exists()
+    })
+}
+
+/// Fallback child discovery: scan `/proc/*/stat` for processes whose parent is
+/// `pid`. Each stat read is charged to the child byte budget so the scan stays
+/// bounded like the children-file path.
+fn process_children_by_ppid(pid: u32, budget: &mut ForegroundScanBudget) -> Vec<u32> {
+    let mut pids = Vec::new();
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return pids;
+    };
+    for entry in entries.flatten() {
+        if budget.child_bytes == 0 || budget.child_pids == 0 {
+            break;
+        }
+        let Some(candidate) = numeric_file_name(&entry) else {
+            continue;
+        };
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{candidate}/stat")) else {
+            continue;
+        };
+        budget.child_bytes = budget.child_bytes.saturating_sub(stat.len());
+        if parent_pid_from_stat(&stat) == Some(pid) {
+            budget.child_pids -= 1;
+            pids.push(candidate);
+        }
+    }
+    pids.sort_unstable();
+    pids
+}
+
+/// Parent pid from a `/proc/<pid>/stat` line: "pid (comm) state ppid ...".
+/// `comm` may contain spaces and parentheses, so parse after the last ')'.
+fn parent_pid_from_stat(stat: &str) -> Option<u32> {
+    let rest = stat.get(stat.rfind(')')? + 1..)?;
+    rest.split_whitespace().nth(1)?.parse().ok()
 }
 
 /// Read a whitespace-separated pid list, charging the shared budget for every byte
@@ -1240,6 +1294,31 @@ fn process_session_id(pid: u32) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parent_pid_from_stat_survives_hostile_comm() {
+        assert_eq!(parent_pid_from_stat("42 (bash) S 7 42 42 0"), Some(7));
+        assert_eq!(parent_pid_from_stat("42 (a) b) R 9 42"), Some(9));
+        assert_eq!(parent_pid_from_stat("42 (x y) S"), None);
+    }
+
+    #[test]
+    fn ppid_scan_finds_spawned_child() {
+        // Absolute path: other tests may rewrite PATH concurrently.
+        let sleep = ["/bin/sleep", "/system/bin/sleep"]
+            .into_iter()
+            .find(|path| std::path::Path::new(path).exists())
+            .expect("no sleep binary");
+        let mut child = std::process::Command::new(sleep)
+            .arg("5")
+            .spawn()
+            .expect("spawn sleep");
+        let mut budget = ForegroundScanBudget::for_probe();
+        let found = process_children_by_ppid(std::process::id(), &mut budget);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(found.contains(&child.id()), "found {found:?}");
+    }
     use std::sync::{Mutex, OnceLock};
     use std::{cell::RefCell, collections::HashMap};
 
