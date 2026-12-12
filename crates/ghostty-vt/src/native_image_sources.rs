@@ -11,6 +11,13 @@ struct CloneRange {
     dest_offset: u64,
 }
 
+// st_mode is u32 but mode_t (S_IFMT, S_IFREG) is u16 on 32-bit Android, so
+// compare in u32; the conversions are no-ops elsewhere.
+#[allow(clippy::useless_conversion)]
+fn is_regular_file(value: &libc::stat) -> bool {
+    u32::from(value.st_mode) & u32::from(libc::S_IFMT) == u32::from(libc::S_IFREG)
+}
+
 fn stat(fd: libc::c_int) -> io::Result<libc::stat> {
     let mut result = std::mem::MaybeUninit::<libc::stat>::uninit();
     // SAFETY: fstat initializes the supplied stat on success; fd remains borrowed.
@@ -46,14 +53,14 @@ pub(crate) fn clone_native_image_source(
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };
     let valid_source = |value: &libc::stat| {
-        value.st_mode & libc::S_IFMT == libc::S_IFREG
+        is_regular_file(value)
             && value.st_uid == uid
             && value.st_size == expected_len as i64
             && value.st_dev == source.st_dev
             && value.st_ino == source.st_ino
     };
     if !valid_source(&source)
-        || dest.st_mode & libc::S_IFMT != libc::S_IFREG
+        || !is_regular_file(&dest)
         || dest.st_mode & 0o777 != 0o600
         || dest.st_uid != uid
         || dest.st_nlink != 1
