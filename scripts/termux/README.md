@@ -43,9 +43,10 @@ Around 40 upstream tests fail on-device for environmental reasons, not behaviour
 
 ## Branches, CI, and upstream sync
 
-- `master` mirrors upstream untouched; `termux` (the default branch) carries the port.
-- `termux.yml` runs on every push and PR to `termux`: it checks the cfg gates (`check-cfg.sh`), runs rustfmt, cross-builds, and verifies the binary. Pushing a `termux-vX.Y.Z-N` tag publishes a GitHub Release. Upstream's own workflows are disabled in this fork.
-- `termux-sync.yml` runs weekly. When upstream tags a newer stable release, `import-upstream.sh` applies `git diff <old> <new>` onto a `sync/vX.Y.Z` branch as one commit, with a 3-way fallback, and opens a PR into `termux`. Upstream's `.github/workflows` is left out, because upstream CI is disabled here and GitHub's built-in token may not push workflow changes, so no extra token is needed. If there are real conflicts, the markers are committed and the PR opens as a draft listing the files to resolve.
+- `termux` (the default branch) carries the port, based on the upstream release in `UPSTREAM_BASE`. `master` is upstream's master as of the last fork sync, and the port doesn't use it. The repo keeps only these two branches, upstream's `v*` release tags, and this fork's `termux-v*` tags.
+- This fork owns `.github/`: its own CI, issue templates and README. Upstream's CI, dependabot and contributor-governance files are removed.
+- `termux.yml` runs on every push and PR to `termux`: it checks the cfg gates (`check-cfg.sh`), runs rustfmt, cross-builds, and verifies the binary. Pushing a `termux-vX.Y.Z-N` tag publishes a GitHub Release.
+- `termux-sync.yml` runs weekly. When upstream tags a newer stable release, `import-upstream.sh` applies `git diff <old> <new>` onto a `sync/vX.Y.Z` branch as one commit, with a 3-way fallback, and opens a PR into `termux`. Upstream's `.github` is left out because this fork owns it, and that also means GitHub's built-in token can push the result (it may not touch workflow files), so no extra token is needed. If there are real conflicts, the markers are committed and the PR opens as a draft listing the files to resolve.
 - To do the same by hand on the phone (it also rebuilds and installs):
 
 ```bash
