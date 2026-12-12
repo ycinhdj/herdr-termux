@@ -1,21 +1,26 @@
-# Weekly: when upstream publishes a new stable release, merge it into a
-# sync/<tag> branch, build it, and open a PR into termux.
+# Weekly: when upstream publishes a newer stable release, import it onto a
+# sync/<tag> branch and open a PR into termux.
 #
-# Optional secret TERMUX_SYNC_TOKEN: a fine-grained PAT for this repo with
-# contents, pull-requests, and workflows write. GITHUB_TOKEN cannot push commits
-# that touch .github/workflows (upstream changes them often) and its events do not
-# trigger workflows. Without the secret the job still detects new releases and
-# fails with the local command to run (scripts/termux/sync.sh), so GitHub's
-# failed-run email is the notification.
+# The import is one commit (scripts/termux/import-upstream.sh) that leaves out
+# .github/workflows: upstream CI is disabled in this fork, and GITHUB_TOKEN may
+# not push workflow-file changes. That keeps this job runnable with the built-in
+# token alone. Real conflicts become a draft PR with the markers committed, so
+# they arrive as a PR to resolve rather than a failed run.
 #
-# With only GITHUB_TOKEN, "Allow GitHub Actions to create and approve pull
-# requests" must be enabled for the PR step.
+# Needs "Allow GitHub Actions to create and approve pull requests". Events made
+# with GITHUB_TOKEN do not trigger workflows, so the build is dispatched
+# explicitly on the new branch; its result shows on the PR's head commit.
 name: termux-sync
 
 on:
   schedule:
     - cron: "23 5 * * 1"
   workflow_dispatch:
+    inputs:
+      ref:
+        description: "Test only: import this upstream branch/ref instead of the newest release (opens a draft PR)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -34,20 +39,28 @@ jobs:
         with:
           ref: termux
           fetch-depth: 0
-          token: ${{ secrets.TERMUX_SYNC_TOKEN || github.token }}
 
-      - name: Merge newer upstream release
+      - name: Import newer upstream release
         env:
-          GH_TOKEN: ${{ secrets.TERMUX_SYNC_TOKEN || github.token }}
-          HAS_PAT: ${{ secrets.TERMUX_SYNC_TOKEN != '' }}
+          GH_TOKEN: ${{ github.token }}
+          TEST_REF: ${{ inputs.ref }}
         run: |
           base=$(cat scripts/termux/UPSTREAM_BASE)
           git remote add upstream https://github.com/herdrdev/herdr.git
           git fetch --quiet --no-tags upstream "+refs/tags/v*:refs/tags/upstream/v*"
-          latest=$(git tag -l 'upstream/v*' | sed 's|^upstream/||' \
-            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          test_ref="${TEST_REF:-}"
+          draft=""
+          if [ -n "$test_ref" ]; then
+            git fetch --quiet --no-tags upstream "+$test_ref:refs/tags/upstream/test-target"
+            latest="test-$(git rev-parse --short refs/tags/upstream/test-target)"
+            git tag -f "upstream/$latest" refs/tags/upstream/test-target >/dev/null
+            draft="--draft"
+          else
+            latest=$(git tag -l 'upstream/v*' | sed 's|^upstream/||' \
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          fi
           echo "base=$base latest=$latest"
-          if [ -z "$latest" ] || [ "$(printf '%s\n%s\n' "$base" "$latest" | sort -V | tail -1)" = "$base" ]; then
+          if [ -z "$test_ref" ] && { [ -z "$latest" ] || [ "$(printf '%s\n%s\n' "$base" "$latest" | sort -V | tail -1)" = "$base" ]; }; then
             echo "termux is on the latest upstream release ($base)"; exit 0
           fi
 
@@ -59,47 +72,40 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$branch"
-          if ! git merge --no-ff --no-edit -m "chore(termux): merge upstream $latest" "upstream/$latest"; then
-            conflicts=$(git diff --name-only --diff-filter=U)
-            git merge --abort
-            echo "::error::merging upstream $latest conflicts in: $conflicts"
-            {
-              echo "### Upstream $latest conflicts with the termux port"
-              echo "Resolve locally: \`git fetch upstream --tags && git merge $latest\` on termux."
-              echo '```'; echo "$conflicts"; echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
 
-          echo "$latest" > scripts/termux/UPSTREAM_BASE
-          git commit -q -am "chore(termux): track upstream $latest"
+          if scripts/termux/import-upstream.sh "upstream/$base" "upstream/$latest" "$latest" 2> "$RUNNER_TEMP/import.log"; then
+            status="Imported cleanly."
+          else
+            cat "$RUNNER_TEMP/import.log"
+            conflicts=$(git diff --name-only --diff-filter=U)
+            [ -n "$conflicts" ] || { echo "::error::import failed without conflicts"; exit 1; }
+            git add -A
+            echo "$latest" > scripts/termux/UPSTREAM_BASE
+            git add scripts/termux/UPSTREAM_BASE
+            git commit -q -m "chore(termux): import upstream $latest (conflicts to resolve)"
+            draft="--draft"
+            status=$(printf '**Conflicts** — the markers are committed; resolve these before merging:\n```\n%s\n```' "$conflicts")
+          fi
 
           gates=$(scripts/termux/check-cfg.sh 2>&1 || true)
-          if ! git push origin "$branch"; then
-            echo "::error::upstream $latest merges cleanly but could not be pushed (GITHUB_TOKEN cannot push workflow changes); add TERMUX_SYNC_TOKEN or run scripts/termux/sync.sh"
-            {
-              echo "### Upstream $latest is available and merges cleanly"
-              echo "Push was refused (likely workflow-file changes). On the phone run:"
-              echo '```'; echo "cd ~/herdr && scripts/termux/sync.sh"; echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
+          git push origin "$branch"
 
           {
-            echo "Merges upstream [\`$latest\`](https://github.com/herdrdev/herdr/releases/tag/$latest) into the termux port (previous base \`$base\`)."
+            echo "Imports upstream [\`$latest\`](https://github.com/herdrdev/herdr/releases/tag/$latest) into the termux port (previous base \`$base\`), excluding upstream's \`.github/workflows\`."
             echo
-            echo "The \`termux\` build is dispatched on this branch; its check appears on the head commit."
+            echo "$status"
             echo
             echo "#### cfg gate check"
             echo '```'; echo "$gates"; echo '```'
             echo "New \`target_os = \"linux\"\` gates must be widened to android (or allowlisted in \`scripts/termux/cfg-allowlist.txt\`)."
             echo
-            echo "After merging, tag a release: \`git tag termux-${latest}-1 && git push origin termux-${latest}-1\`."
+            echo "The \`termux\` build is dispatched on this branch; its check appears on the head commit."
+            echo
+            echo "After merging, publish: \`git tag termux-${latest}-1 && git push origin termux-${latest}-1\`."
           } > pr-body.md
 
-          gh pr create --base termux --head "$branch" \
-            --title "sync: merge upstream $latest" --body-file pr-body.md
-          # A PAT-created PR triggers the termux workflow itself.
-          if [ "$HAS_PAT" != "true" ]; then
-            gh workflow run termux.yml --ref "$branch"
-          fi
+          title="sync: import upstream $latest"
+          [ -z "$test_ref" ] || title="[test, do not merge] $title (upstream $test_ref)"
+          gh pr create $draft --base termux --head "$branch" \
+            --title "$title" --body-file pr-body.md
+          gh workflow run termux.yml --ref "$branch"
