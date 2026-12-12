@@ -21,7 +21,7 @@
 curl -fsSL https://raw.githubusercontent.com/ycinhdj/herdr-termux/termux/scripts/termux/install.sh | sh
 ```
 
-The installer checks it's running in Termux, picks the build for your device's architecture, downloads the latest stable [release](https://github.com/ycinhdj/herdr-termux/releases), verifies its SHA-256, and installs to `$PREFIX/bin/herdr`. Re-run it to update. Pin a version with `HERDR_TERMUX_VERSION=termux-v0.9.5-1`.
+The installer checks it's running in Termux, picks the build for your device's architecture, downloads the latest stable [release](https://github.com/ycinhdj/herdr-termux/releases), verifies its SHA-256, and installs it as a regular dpkg package (`herdr` in `pkg list-installed`, binary at `$PREFIX/bin/herdr`). Re-run it to update. Pin a version with `HERDR_TERMUX_VERSION=termux-v0.9.5-3`. Prefer doing it by hand? Each [release](https://github.com/ycinhdj/herdr-termux/releases) has a `.deb` per architecture (`apt install ./herdr_<version>_<arch>.deb`), a `.tar.xz` with the bare binary, and a `SHA256SUMS`.
 
 Want upstream's newest work before it's released? The preview channel tracks upstream's preview builds and is published as pre-releases:
 
@@ -53,6 +53,6 @@ Release binaries are cross-built by GitHub Actions with the Android NDK ([`termu
 ## uninstall
 
 ```bash
-rm -f $PREFIX/bin/herdr        # the binary
+pkg uninstall herdr            # the package (older installs: rm -f $PREFIX/bin/herdr)
 rm -rf ~/.config/herdr ~/.h    # config, sessions, ssh control sockets
 ```

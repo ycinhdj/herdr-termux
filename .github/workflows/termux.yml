@@ -7,8 +7,11 @@
 #   - every automatic preview publish (termux-channel.yml) publishes the next N
 #   - re-release stable port fixes by pushing a tag, e.g. termux-v0.9.5-2
 #
-# Assets are named by Termux's own architecture names (dpkg --print-architecture),
-# which is what scripts/termux/install.sh looks for.
+# Assets, per Termux architecture (dpkg --print-architecture), from
+# scripts/termux/package.sh: herdr_<deb version>_<arch>.deb (what install.sh
+# installs) and herdr-android-<arch>.tar.xz, plus one SHA256SUMS for all of them.
+# Deb versions: stable <cargo version>-<N>, preview
+# <cargo version>+preview.<yyyymmdd>.<sha>-<N> (newer than the stable it builds on).
 #
 # Also called by termux-channel.yml to build sync branches before they land.
 # The GitHub runner ships a real Android NDK, so none of the on-device
@@ -58,6 +61,7 @@ jobs:
       base: ${{ steps.plan.outputs.base }}
       release: ${{ steps.plan.outputs.release }}
       tag: ${{ steps.plan.outputs.tag }}
+      debver: ${{ steps.plan.outputs.debver }}
       sha: ${{ steps.plan.outputs.sha }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
@@ -107,10 +111,20 @@ jobs:
           elif [ "$IS_CALL" != true ] && [ "$GITHUB_EVENT_NAME" = push ] && [ "$last" = 0 ]; then
             release=true tag="termux-$base-1"                # first build on a new upstream base
           fi
-          echo "channel=$channel base=$base release=$release tag=$tag"
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          rev=0
+          [ -n "$tag" ] && rev=${tag##*-}
+          if [ "$channel" = preview ]; then
+            # preview-2026-12-05-47171967debc -> 20261205.47171967debc
+            build=$(sed -E 's/^preview-([0-9]{4})-([0-9]{2})-([0-9]{2})-([0-9a-f]+)$/\1\2\3.\4/' <<<"$base")
+            debver="$version+preview.$build-$rev"
+          else
+            debver="$version-$rev"
+          fi
+          echo "channel=$channel base=$base release=$release tag=$tag debver=$debver"
           {
             echo "channel=$channel"; echo "base=$base"; echo "release=$release"
-            echo "tag=$tag"; echo "sha=$(git rev-parse HEAD)"
+            echo "tag=$tag"; echo "debver=$debver"; echo "sha=$(git rev-parse HEAD)"
           } >> "$GITHUB_OUTPUT"
 
   build:
@@ -192,11 +206,12 @@ jobs:
           if [ -n "$extra" ]; then echo "::error::unexpected shared libraries: $extra"; exit 1; fi
 
       - name: Package
+        env:
+          ARCH: ${{ matrix.arch }}
+          DEBVER: ${{ needs.plan.outputs.debver }}
         run: |
-          asset=herdr-android-${{ matrix.arch }}
-          mkdir dist
-          cp "target/$TARGET/release/herdr" "dist/$asset"
-          (cd dist && sha256sum "$asset" > "$asset.sha256")
+          scripts/termux/package.sh "target/$TARGET/release/herdr" "$ARCH" "$DEBVER" dist
+          dpkg-deb --info dist/*.deb
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
@@ -223,6 +238,12 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum herdr_*.deb herdr-android-*.tar.xz > SHA256SUMS
+          cat SHA256SUMS
+
       - name: Release notes
         env:
           CHANNEL: ${{ needs.plan.outputs.channel }}
@@ -242,13 +263,16 @@ jobs:
             echo "curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/termux/scripts/termux/install.sh | HERDR_TERMUX_VERSION=$TAG sh"
             echo '```'
             echo
-            echo "The installer picks the right binary for the device. Unofficial port, not supported by upstream. \`herdr update\` is disabled on Android; re-run the installer to update."
+            echo "The installer picks the package for the device's architecture, checks it against \`SHA256SUMS\` and installs it with dpkg (\`pkg uninstall herdr\` removes it). Unofficial port, not supported by upstream. \`herdr update\` is disabled on Android; re-run the installer to update."
             echo
-            echo "| Termux arch | asset | SHA-256 |"
+            echo "| Termux arch | package (\`apt install ./<file>\`) | bare binary |"
             echo "| --- | --- | --- |"
             for arch in aarch64 arm x86_64 i686; do
-              echo "| \`$arch\` | \`herdr-android-$arch\` | \`$(cut -d' ' -f1 "dist/herdr-android-$arch.sha256")\` |"
+              deb=$(cd dist && ls herdr_*_"$arch".deb)
+              echo "| \`$arch\` | \`$deb\` | \`herdr-android-$arch.tar.xz\` |"
             done
+            echo
+            echo "Checksums for every asset are in \`SHA256SUMS\` (\`sha256sum -c --ignore-missing SHA256SUMS\`)."
             echo
             echo "### Port patches on top of $BASE"
             # Upstream cuts releases on side branches, so exclude every upstream tag.
@@ -264,4 +288,7 @@ jobs:
           body_path: RELEASE_NOTES.md
           prerelease: ${{ needs.plan.outputs.channel == 'preview' }}
           make_latest: ${{ needs.plan.outputs.channel == 'stable' }}
-          files: dist/herdr-android-*
+          files: |
+            dist/herdr_*.deb
+            dist/herdr-android-*.tar.xz
+            dist/SHA256SUMS
