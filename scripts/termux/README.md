@@ -5,11 +5,10 @@ Unofficial port of [herdrdev/herdr](https://github.com/herdrdev/herdr). It is no
 ## Install a release
 
 ```bash
-curl -fLo $PREFIX/bin/herdr https://github.com/ycinhdj/herdr/releases/latest/download/herdr-android-aarch64
-chmod +x $PREFIX/bin/herdr && herdr --version
+curl -fsSL https://raw.githubusercontent.com/ycinhdj/herdr-termux/termux/scripts/termux/install.sh | sh
 ```
 
-Release binaries are cross-built by [`termux.yml`](../../.github/workflows/termux.yml) with the Android NDK (API 29, aarch64). CI checks that they link only bionic system libraries and publishes a `.sha256` alongside each one. `herdr update` is disabled on Android; reinstall from Releases instead.
+Release binaries are cross-built by [`termux.yml`](../../.github/workflows/termux.yml) with the Android NDK (API 29, aarch64). CI checks that they link only bionic system libraries and publishes a `.sha256` alongside each one; `install.sh` verifies it. `herdr update` is disabled on Android; reinstall from Releases instead.
 
 ## Build on the device
 
