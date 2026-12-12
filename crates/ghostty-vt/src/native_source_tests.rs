@@ -61,7 +61,7 @@ fn regular_file_placement_survives_alternate_screen_replacement() {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 #[test]
 fn file_upload_automatically_retains_snapshot_when_platform_supports_clone() {
     use std::os::fd::AsRawFd;
