@@ -382,6 +382,23 @@ fn normalized_process_name(process: &crate::platform::ForegroundProcess) -> Stri
     let effective = process.argv0.as_deref().unwrap_or(&process.name);
     let lower_effective = effective.to_lowercase();
 
+    // Node 24 names its main thread, and with it the process comm, "MainThread".
+    // When argv shows a node or bun runtime, unwrap it exactly like a `node` comm.
+    if lower_effective == "mainthread" {
+        if let Some(runtime) = process.argv.as_deref().and_then(|argv| argv.first()) {
+            if matches!(
+                normalized_agent_lookup_name(path_basename(runtime)).as_str(),
+                "node" | "bun"
+            ) {
+                if let Some(wrapped_agent) =
+                    wrapped_agent_name_from_runtime_argv(runtime, process.argv.as_deref())
+                {
+                    return wrapped_agent;
+                }
+            }
+        }
+    }
+
     if is_generic_runtime_or_shell(&lower_effective) {
         if let Some(wrapped_agent) =
             wrapped_agent_name_from_runtime_argv(&lower_effective, process.argv.as_deref())
@@ -1167,6 +1184,46 @@ mod tests {
             identify_agent_in_job(&job),
             Some((Agent::Codex, "codex".to_string()))
         );
+    }
+
+    #[test]
+    fn identify_agent_in_job_detects_node_24_main_thread_agents() {
+        // Node 24 reports comm "MainThread"; Gemini CLI relaunches itself with a
+        // larger heap, so both its launcher and the child must be recognised.
+        for argv in [
+            vec!["node", "/data/data/com.termux/files/usr/bin/gemini"],
+            vec![
+                "/data/data/com.termux/files/usr/bin/node",
+                "--max-old-space-size=5542",
+                "/data/data/com.termux/files/usr/bin/gemini",
+            ],
+            vec![
+                "node",
+                "/usr/lib/node_modules/@google/gemini-cli/bundle/gemini.js",
+            ],
+        ] {
+            let job = crate::platform::ForegroundJob {
+                process_group_id: 123,
+                processes: vec![foreground_process(123, "MainThread", &argv)],
+            };
+            assert_eq!(
+                identify_agent_in_job(&job).map(|(agent, _)| agent),
+                Some(Agent::Gemini),
+                "argv: {argv:?}"
+            );
+        }
+
+        for argv in [
+            vec!["node", "/home/user/project/server.js"],
+            vec!["node", "-e", "console.log('gemini')"],
+            vec!["python3", "/home/user/gemini"],
+        ] {
+            let job = crate::platform::ForegroundJob {
+                process_group_id: 123,
+                processes: vec![foreground_process(123, "MainThread", &argv)],
+            };
+            assert_eq!(identify_agent_in_job(&job), None, "argv: {argv:?}");
+        }
     }
 
     #[test]
