@@ -107,8 +107,7 @@ jobs:
             echo "herdr ${base#v} for **Termux** (Android aarch64), built from upstream [\`$base\`](https://github.com/herdrdev/herdr/releases/tag/$base) plus the port patches below."
             echo
             echo '```sh'
-            echo "curl -fLo \$PREFIX/bin/herdr https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/herdr-android-aarch64"
-            echo 'chmod +x $PREFIX/bin/herdr && herdr --version'
+            echo "curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/termux/scripts/termux/install.sh | HERDR_TERMUX_VERSION=${GITHUB_REF_NAME} sh"
             echo '```'
             echo
             echo "SHA-256: \`$(cut -d' ' -f1 dist/herdr-android-aarch64.sha256)\`"
