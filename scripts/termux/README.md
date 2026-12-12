@@ -25,6 +25,7 @@ First run: about 10–15 min on a recent phone. Later runs are incremental. The 
 |---|---|
 | `crates/ghostty-vt/build.rs`: map `*-linux-android` → Zig target | upstream panics on any target not in its table |
 | `target_os = "linux"` → `any(linux, android)` across `src/` | Rust treats Android as its own OS; without this herdr falls back to `platform/fallback.rs`, which stubs out `/proc` foreground-process, cwd, and session detection (that is, agent detection) |
+| `vendor/libghostty-vt` `page.zig`: `MetaLayout.alignment` typed `usize` | Zig narrows the comptime `@max` to `u3` on 32-bit x86 (alignment 4), which breaks a comptime assert; also unfixed in Ghostty `main` |
 | `platform/linux.rs`: logind shutdown hook stays `linux`-only | Android has no system D-Bus; `platform/mod.rs`'s no-op is used instead |
 | `update.rs`: Android reports OS `android` | stops `herdr update` from replacing this build with the glibc `linux-aarch64` release |
 | `platform/linux.rs`: ppid-scan fallback for child processes | Android kernels lack `CONFIG_PROC_CHILDREN` (no `/proc/<pid>/task/<tid>/children`), so agents behind wrappers were invisible |
