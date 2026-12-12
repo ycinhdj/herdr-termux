@@ -1,38 +1,44 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# Import the newest upstream herdr release onto the termux branch, check the cfg
-# gates, rebuild and install. Pushes only with --push.
+# Bring the checked-out channel branch up to date with upstream by hand (the
+# termux-sync workflow does the same daily), then build and install.
 #
-#   scripts/termux/sync.sh           # import + build + install locally
-#   scripts/termux/sync.sh --push    # ...then push termux to origin
+#   scripts/termux/sync.sh            # on termux:         merge newest upstream release
+#   scripts/termux/sync.sh            # on termux-preview: merge termux + newest upstream preview
+#   scripts/termux/sync.sh --push     # ...then push the branch
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$ROOT"
 
-[ "$(git branch --show-current)" = termux ] || { echo "switch to the termux branch first" >&2; exit 1; }
+branch=$(git branch --show-current)
+case "$branch" in
+  termux) channel=stable ;;
+  termux-preview) channel=preview ;;
+  *) echo "check out termux or termux-preview first" >&2; exit 1 ;;
+esac
 [ -z "$(git status --porcelain)" ] || { echo "working tree is not clean" >&2; exit 1; }
-git remote get-url upstream >/dev/null 2>&1 || git remote add upstream https://github.com/herdrdev/herdr.git
-# Release tags only; upstream's preview-* tags stay out of this repo.
-git fetch --quiet --no-tags upstream '+refs/tags/v*:refs/tags/v*'
 
-base=$(cat scripts/termux/UPSTREAM_BASE)
-latest=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
-if [ "$(printf '%s\n%s\n' "$base" "$latest" | sort -V | tail -1)" = "$base" ]; then
-  echo "already on the latest upstream release ($base)"; exit 0
+bash scripts/termux/fetch-upstream.sh
+git fetch --quiet origin
+
+if [ "$channel" = preview ] && ! git merge-base --is-ancestor origin/termux HEAD; then
+  echo ">> merging termux port changes"
+  git merge --no-ff -m "Merge termux into termux-preview" origin/termux
 fi
 
-echo ">> importing upstream $latest (was $base)"
-if ! scripts/termux/import-upstream.sh "$base" "$latest" "$latest"; then
-  echo ">> resolve the conflicts above, then: git add -A && git commit && rerun build.sh" >&2
+latest=$(bash scripts/termux/upstream-base.sh "$channel" --latest)
+echo ">> $channel: on $(bash scripts/termux/upstream-base.sh "$channel" HEAD), newest upstream is $latest"
+if ! bash scripts/termux/merge-upstream.sh "refs/upstream-tags/$latest" "$latest"; then
+  echo ">> resolve the conflicts above, \`git commit\`, then rerun" >&2
   exit 1
 fi
 
-if ! scripts/termux/check-cfg.sh; then
-  echo ">> widen the gates above (or allowlist them), commit, then rerun build.sh" >&2
+if ! bash scripts/termux/check-cfg.sh; then
+  echo ">> widen the gates above (or allowlist them), commit, then rerun" >&2
   exit 1
 fi
-scripts/termux/build.sh --install
+bash scripts/termux/build.sh --install
 
 if [ "${1:-}" = "--push" ]; then
-  git push origin termux
-  echo ">> pushed; tag a release with: git tag termux-$latest-1 && git push origin termux-$latest-1"
+  git push origin "$branch"
+  echo ">> pushed; CI publishes the release for the new upstream base"
 fi

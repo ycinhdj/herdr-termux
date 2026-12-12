@@ -43,15 +43,25 @@ Around 40 upstream tests fail on-device for environmental reasons, not behaviour
 
 ## Branches, CI, and upstream sync
 
-- `termux` (the default branch) carries the port, based on the upstream release in `UPSTREAM_BASE`. `master` is upstream's master as of the last fork sync, and the port doesn't use it. The repo keeps only these two branches, upstream's `v*` release tags, and this fork's `termux-v*` tags.
-- This fork owns `.github/`: its own CI, issue templates and README. Upstream's CI, dependabot and contributor-governance files are removed.
-- `termux.yml` runs on every push and PR to `termux`: it checks the cfg gates (`check-cfg.sh`), runs rustfmt, cross-builds, and verifies the binary. Pushing a `termux-vX.Y.Z-N` tag publishes a GitHub Release.
-- `termux-sync.yml` runs weekly. When upstream tags a newer stable release, `import-upstream.sh` applies `git diff <old> <new>` onto a `sync/vX.Y.Z` branch as one commit, with a 3-way fallback, and opens a PR into `termux`. Upstream's `.github` is left out because this fork owns it, and that also means GitHub's built-in token can push the result (it may not touch workflow files), so no extra token is needed. If there are real conflicts, the markers are committed and the PR opens as a draft listing the files to resolve.
-- To do the same by hand on the phone (it also rebuilds and installs):
+| branch | channel | follows | released as |
+| --- | --- | --- | --- |
+| `termux` (default) | stable | upstream releases `vX.Y.Z` | `termux-vX.Y.Z-N`, latest release |
+| `termux-preview` | preview | upstream previews `preview-*`, plus everything on `termux` | `termux-preview-…-N`, pre-release |
+| `master` | | upstream `master` as of the last fork sync; unused by the port | |
+
+- Both channel branches take upstream by **real merges** (`merge-upstream.sh`), so upstream's history is kept, GitHub's ahead/behind counts are honest, and `git log --no-merges <upstream tag>..` is exactly the port. Which upstream build a branch is on is derived from history (`upstream-base.sh`); nothing is stored in a file.
+- Port fixes land on `termux` and flow into `termux-preview` with the next sync. A fix needed only by newer upstream code (new linux-only gates, say) is committed on `termux-preview` and reaches `termux` when upstream releases it.
+- Upstream tags are fetched into `refs/upstream-tags/` (`fetch-upstream.sh`), never pushed here; this repo's tags are only its own releases.
+- This fork owns `.github/`: its own CI, issue templates and README. Merges drop upstream's `.github`, which also keeps the merged tree's workflows unchanged, so GitHub's built-in token may push it and no extra token is needed.
+- `termux.yml` runs on every push and PR to either branch: `check-cfg.sh`, rustfmt, the cross-build, and the binary check. A push whose upstream base has no release yet publishes `termux-<base>-1`. Re-release port fixes on stable by pushing the next tag, e.g. `termux-v0.9.5-2`.
+- `termux-sync.yml` runs daily, once per channel (`termux-channel.yml`): merge onto `sync/<channel>/<label>`, build it, then
+  - preview: fast-forward `termux-preview` and publish the next pre-release, with no review step;
+  - stable: open a PR into `termux` with the build posted as a status; merging it publishes the release.
+  - Conflicts or a red build open a draft PR instead, with the conflict markers committed on the branch.
+- To do the same by hand on the phone (it also rebuilds and installs), check out the channel branch and run:
 
 ```bash
 scripts/termux/sync.sh --push
-git tag termux-vX.Y.Z-1 && git push origin termux-vX.Y.Z-1
 ```
 
 `check-cfg.sh` fails if upstream adds a `target_os = "linux"` gate that doesn't also cover Android. Widen it, or add it to `cfg-allowlist.txt` if it really must stay Linux-only.
