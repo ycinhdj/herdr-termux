@@ -1,0 +1,12 @@
+--- a/lib/std/Io/Threaded.zig
++++ b/lib/std/Io/Threaded.zig
+@@ -4628,7 +4628,8 @@
+     // Linux has O_TMPFILE, but linkat() does not support AT_REPLACE, so it's
+     // useless when we have to make up a bogus path name to do the rename()
+     // anyway.
+-    if (native_os == .linux and !options.replace) tmpfile: {
++    // Android SELinux denies linkat() of O_TMPFILE fds (EACCES); use the named-temp + renameat2(NOREPLACE) path.
++    if (native_os == .linux and !builtin.abi.isAndroid() and !options.replace) tmpfile: {
+         const flags: posix.O = if (@hasField(posix.O, "TMPFILE")) .{
+             .ACCMODE = .RDWR,
+             .TMPFILE = true,
