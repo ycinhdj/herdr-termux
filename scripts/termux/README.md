@@ -43,12 +43,13 @@ Around 40 upstream tests fail on-device for environmental reasons, not behaviour
 
 ## Branches, CI, and upstream sync
 
-- `master` mirrors upstream untouched; `termux` (the default branch) carries the port. `git diff $(cat scripts/termux/UPSTREAM_BASE) termux` shows the whole patch set.
+- `master` mirrors upstream untouched; `termux` (the default branch) carries the port.
 - `termux.yml` runs on every push and PR to `termux`: it checks the cfg gates (`check-cfg.sh`), runs rustfmt, cross-builds, and verifies the binary. Pushing a `termux-vX.Y.Z-N` tag publishes a GitHub Release. Upstream's own workflows are disabled in this fork.
-- `termux-sync.yml` runs weekly. When upstream tags a newer stable release, it merges it into `sync/vX.Y.Z` and opens a PR into `termux`. GitHub's built-in token cannot push upstream's workflow-file changes, so either add a `TERMUX_SYNC_TOKEN` secret (a fine-grained PAT with contents, pull-requests and workflows write) or, when the job fails and GitHub emails you, run on the phone:
+- `termux-sync.yml` runs weekly. When upstream tags a newer stable release, `import-upstream.sh` applies `git diff <old> <new>` onto a `sync/vX.Y.Z` branch as one commit, with a 3-way fallback, and opens a PR into `termux`. Upstream's `.github/workflows` is left out, because upstream CI is disabled here and GitHub's built-in token may not push workflow changes, so no extra token is needed. If there are real conflicts, the markers are committed and the PR opens as a draft listing the files to resolve.
+- To do the same by hand on the phone (it also rebuilds and installs):
 
 ```bash
-scripts/termux/sync.sh --push     # merge newest upstream, check, build, install, push
+scripts/termux/sync.sh --push
 git tag termux-vX.Y.Z-1 && git push origin termux-vX.Y.Z-1
 ```
 
