@@ -1,0 +1,105 @@
+# Weekly: when upstream publishes a new stable release, merge it into a
+# sync/<tag> branch, build it, and open a PR into termux.
+#
+# Optional secret TERMUX_SYNC_TOKEN: a fine-grained PAT for this repo with
+# contents, pull-requests, and workflows write. GITHUB_TOKEN cannot push commits
+# that touch .github/workflows (upstream changes them often) and its events do not
+# trigger workflows. Without the secret the job still detects new releases and
+# fails with the local command to run (scripts/termux/sync.sh), so GitHub's
+# failed-run email is the notification.
+#
+# With only GITHUB_TOKEN, "Allow GitHub Actions to create and approve pull
+# requests" must be enabled for the PR step.
+name: termux-sync
+
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: termux-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: termux
+          fetch-depth: 0
+          token: ${{ secrets.TERMUX_SYNC_TOKEN || github.token }}
+
+      - name: Merge newer upstream release
+        env:
+          GH_TOKEN: ${{ secrets.TERMUX_SYNC_TOKEN || github.token }}
+          HAS_PAT: ${{ secrets.TERMUX_SYNC_TOKEN != '' }}
+        run: |
+          base=$(cat scripts/termux/UPSTREAM_BASE)
+          git remote add upstream https://github.com/herdrdev/herdr.git
+          git fetch --quiet --no-tags upstream "+refs/tags/v*:refs/tags/upstream/v*"
+          latest=$(git tag -l 'upstream/v*' | sed 's|^upstream/||' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          echo "base=$base latest=$latest"
+          if [ -z "$latest" ] || [ "$(printf '%s\n%s\n' "$base" "$latest" | sort -V | tail -1)" = "$base" ]; then
+            echo "termux is on the latest upstream release ($base)"; exit 0
+          fi
+
+          branch="sync/$latest"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "$branch already exists; nothing to do"; exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          if ! git merge --no-ff --no-edit -m "chore(termux): merge upstream $latest" "upstream/$latest"; then
+            conflicts=$(git diff --name-only --diff-filter=U)
+            git merge --abort
+            echo "::error::merging upstream $latest conflicts in: $conflicts"
+            {
+              echo "### Upstream $latest conflicts with the termux port"
+              echo "Resolve locally: \`git fetch upstream --tags && git merge $latest\` on termux."
+              echo '```'; echo "$conflicts"; echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          echo "$latest" > scripts/termux/UPSTREAM_BASE
+          git commit -q -am "chore(termux): track upstream $latest"
+
+          gates=$(scripts/termux/check-cfg.sh 2>&1 || true)
+          if ! git push origin "$branch"; then
+            echo "::error::upstream $latest merges cleanly but could not be pushed (GITHUB_TOKEN cannot push workflow changes); add TERMUX_SYNC_TOKEN or run scripts/termux/sync.sh"
+            {
+              echo "### Upstream $latest is available and merges cleanly"
+              echo "Push was refused (likely workflow-file changes). On the phone run:"
+              echo '```'; echo "cd ~/herdr && scripts/termux/sync.sh"; echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          {
+            echo "Merges upstream [\`$latest\`](https://github.com/herdrdev/herdr/releases/tag/$latest) into the termux port (previous base \`$base\`)."
+            echo
+            echo "The \`termux\` build is dispatched on this branch; its check appears on the head commit."
+            echo
+            echo "#### cfg gate check"
+            echo '```'; echo "$gates"; echo '```'
+            echo "New \`target_os = \"linux\"\` gates must be widened to android (or allowlisted in \`scripts/termux/cfg-allowlist.txt\`)."
+            echo
+            echo "After merging, tag a release: \`git tag termux-${latest}-1 && git push origin termux-${latest}-1\`."
+          } > pr-body.md
+
+          gh pr create --base termux --head "$branch" \
+            --title "sync: merge upstream $latest" --body-file pr-body.md
+          # A PAT-created PR triggers the termux workflow itself.
+          if [ "$HAS_PAT" != "true" ]; then
+            gh workflow run termux.yml --ref "$branch"
+          fi
