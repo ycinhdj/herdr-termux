@@ -56,26 +56,14 @@ tmp=$(mktemp -d "${TMPDIR:-$PREFIX/tmp}/herdr-install.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
 say "downloading ${tag:-latest stable release} ($arch)"
-if curl -fsSL "$url/SHA256SUMS" -o "$tmp/SHA256SUMS" 2>/dev/null; then
-  # Releases ship one .deb per architecture, named herdr_<version>_<arch>.deb.
-  deb=$(sed -n "s/^[0-9a-f]\{64\}  \(herdr_[^ /]*_$arch\.deb\)\$/\1/p" "$tmp/SHA256SUMS" | head -n 1)
-  [ -n "$deb" ] || die "${tag:-the latest release} has no $arch package"
-  curl -fsSL "$url/$deb" -o "$tmp/$deb" || die "download of $deb failed"
-  (cd "$tmp" && grep "  $deb\$" SHA256SUMS | sha256sum -c - >/dev/null 2>&1) \
-    || die "checksum mismatch; nothing was installed"
-  dpkg -i "$tmp/$deb" >/dev/null || die "dpkg could not install $deb"
-else
-  # Releases before termux-v0.9.5-3 ship bare binaries with a .sha256 each.
-  asset=herdr-android-$arch
-  curl -fsSL "$url/$asset" -o "$tmp/$asset" \
-    || die "${tag:-the latest release} has no $arch build ($asset)"
-  curl -fsSL "$url/$asset.sha256" -o "$tmp/$asset.sha256"
-  (cd "$tmp" && sha256sum -c "$asset.sha256" >/dev/null 2>&1) \
-    || die "checksum mismatch; nothing was installed"
-  chmod 755 "$tmp/$asset"
-  # A bare binary must not sit under a dpkg record claiming another version.
-  if dpkg -s herdr >/dev/null 2>&1; then dpkg -r herdr >/dev/null; fi
-  mv -f "$tmp/$asset" "$PREFIX/bin/herdr"
-fi
+curl -fsSL "$url/SHA256SUMS" -o "$tmp/SHA256SUMS" \
+  || die "could not download ${tag:-the latest release} (no SHA256SUMS)"
+# Releases ship one .deb per architecture, named herdr_<version>_<arch>.deb.
+deb=$(sed -n "s/^[0-9a-f]\{64\}  \(herdr_[^ /]*_$arch\.deb\)\$/\1/p" "$tmp/SHA256SUMS" | head -n 1)
+[ -n "$deb" ] || die "${tag:-the latest release} has no $arch package"
+curl -fsSL "$url/$deb" -o "$tmp/$deb" || die "download of $deb failed"
+(cd "$tmp" && grep "  $deb\$" SHA256SUMS | sha256sum -c - >/dev/null 2>&1) \
+  || die "checksum mismatch; nothing was installed"
+dpkg -i "$tmp/$deb" >/dev/null || die "dpkg could not install $deb"
 say "installed $("$PREFIX/bin/herdr" --version) to $PREFIX/bin/herdr"
 say "run 'herdr' to start; docs: https://herdr.dev/docs/quick-start/"
