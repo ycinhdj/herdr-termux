@@ -69,7 +69,10 @@ unsafe extern "C" fn snapshot(
     out: *mut ffi::GhosttyKittyImageFileBacking,
 ) -> bool {
     std::panic::catch_unwind(|| {
-        if request.is_null() || out.is_null() || !cfg!(any(target_os = "linux", target_os = "android")) {
+        if request.is_null()
+            || out.is_null()
+            || !cfg!(any(target_os = "linux", target_os = "android"))
+        {
             return false;
         }
         let request = unsafe { &*request };
