@@ -610,24 +610,9 @@ mod tests {
 /// belonging to another uid, a symlink, or a directory accessible by others.
 pub(crate) fn shared_ssh_control_path(namespace: &Path, target: &str) -> std::io::Result<PathBuf> {
     use sha2::{Digest, Sha256};
-    use std::os::unix::{
-        ffi::OsStrExt,
-        fs::{DirBuilderExt, MetadataExt},
-    };
+    use std::os::unix::{ffi::OsStrExt, fs::DirBuilderExt};
 
-    // Validate the resolved system temp directory, but retain the short /tmp
-    // spelling for sockets. On macOS /tmp resolves to /private/tmp; those extra
-    // bytes would consume the space OpenSSH needs for its staging suffix.
-    let base = Path::new("/tmp");
-    let resolved_base = std::fs::canonicalize(base)?;
-    let metadata = std::fs::symlink_metadata(&resolved_base)?;
-    if !metadata.is_dir() || metadata.uid() != 0 || metadata.mode() & 0o1000 == 0 {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            "unsafe SSH control directory parent",
-        ));
-    }
-    let dir = base.join(format!("hssh-{}", unsafe { libc::geteuid() }));
+    let (dir, hash_len) = shared_ssh_control_dir()?;
     match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -647,7 +632,7 @@ pub(crate) fn shared_ssh_control_path(namespace: &Path, target: &str) -> std::io
     // port and jump host, rather than merely the spelling of an alias.
     // Keep 96 bits of namespace/target hash plus OpenSSH's 160-bit %C.
     let hash = format!("{:x}", hash.finalize());
-    let path = dir.join(format!("{}-%C", &hash[..24]));
+    let path = dir.join(format!("{}-%C", &hash[..hash_len]));
     // OpenSSH first binds ControlPath + '.' + 16 random characters, then
     // renames it. Reserve those 17 bytes, not just the final socket's length.
     let expanded = path.to_string_lossy().replace("%C", &"0".repeat(40));
@@ -659,6 +644,48 @@ pub(crate) fn shared_ssh_control_path(namespace: &Path, target: &str) -> std::io
         ));
     }
     Ok(path)
+}
+
+/// Directory for shared OpenSSH control sockets and how many hex digits of the
+/// namespace/target hash to keep in each socket name.
+#[cfg(not(target_os = "android"))]
+fn shared_ssh_control_dir() -> std::io::Result<(PathBuf, usize)> {
+    use std::os::unix::fs::MetadataExt;
+    // Validate the resolved system temp directory, but retain the short /tmp
+    // spelling for sockets. On macOS /tmp resolves to /private/tmp; those extra
+    // bytes would consume the space OpenSSH needs for its staging suffix.
+    let base = Path::new("/tmp");
+    let resolved_base = std::fs::canonicalize(base)?;
+    let metadata = std::fs::symlink_metadata(&resolved_base)?;
+    if !metadata.is_dir() || metadata.uid() != 0 || metadata.mode() & 0o1000 == 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "unsafe SSH control directory parent",
+        ));
+    }
+    Ok((
+        base.join(format!("hssh-{}", unsafe { libc::geteuid() })),
+        24,
+    ))
+}
+
+/// Android has no shared sticky /tmp; app data under $HOME is already private
+/// to this uid. Termux paths are long ("/data/data/com.termux/files/home"), so
+/// keep 32 bits of hash to leave room for %C's 40 hex digits plus OpenSSH's
+/// 17-byte staging suffix within the 103-byte limit. %C still pins the real
+/// destination; the short hash only separates config namespaces.
+#[cfg(target_os = "android")]
+fn shared_ssh_control_dir() -> std::io::Result<(PathBuf, usize)> {
+    let home = std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "HOME is not set for the SSH control directory",
+            )
+        })?;
+    Ok((home.join(".h"), 8))
 }
 
 fn validate_shared_ssh_dir(dir: &Path) -> std::io::Result<()> {
@@ -704,6 +731,8 @@ mod shared_ssh_tests {
         validate_shared_ssh_dir(path.parent().unwrap()).unwrap();
     }
 
+    // Android's control directory has no uid in its name.
+    #[cfg(not(target_os = "android"))]
     #[test]
     fn shared_ssh_staging_path_fits_with_maximum_uid_width() {
         let path = shared_ssh_control_path(Path::new("/config/one"), "user@host").unwrap();
