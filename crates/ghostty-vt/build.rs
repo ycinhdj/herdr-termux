@@ -37,9 +37,48 @@ fn env_bool(name: &str) -> Option<bool> {
     }
 }
 
+/// The committed bindings are generated on a 64-bit host, and bindgen's layout
+/// checks hard-code 64-bit sizes and offsets. The declarations themselves only
+/// use pointer-width-portable types: bindgen emits them identically for all four
+/// Android targets, only the checks differ. So for 32-bit targets, write a copy
+/// without the checks to OUT_DIR, refusing anything with a target-sized layout.
+fn bindings_without_layout_checks(manifest_dir: &std::path::Path) {
+    let source = manifest_dir.join("src/bindings.rs");
+    println!("cargo:rerun-if-changed={}", source.display());
+    let text = fs::read_to_string(&source).expect("failed to read src/bindings.rs");
+    let mut out = String::with_capacity(text.len());
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
+        if line == "#[allow(clippy::unnecessary_operation, clippy::identity_op)]"
+            && lines.peek() == Some(&"const _: () = {")
+        {
+            for inner in lines.by_ref() {
+                if inner == "};" {
+                    break;
+                }
+            }
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    for marker in ["size_of::<", "_bindgen_opaque_blob", "__bindgen_padding"] {
+        assert!(
+            !out.contains(marker),
+            "src/bindings.rs has a target-dependent layout ({marker}); \
+             regenerate bindings for this 32-bit target instead"
+        );
+    }
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    fs::write(out_dir.join("bindings.rs"), out).expect("failed to write 32-bit bindings");
+}
+
 fn main() {
     // The vendored source stays at the repository root, shared with its maintenance scripts.
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    if env::var("CARGO_CFG_TARGET_POINTER_WIDTH").as_deref() != Ok("64") {
+        bindings_without_layout_checks(&manifest_dir);
+    }
     let vendor_dir = manifest_dir.join("../../vendor");
     let vendored_dir = vendor_dir.join("libghostty-vt");
 

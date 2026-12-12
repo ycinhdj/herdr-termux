@@ -25,6 +25,7 @@ First run: about 10–15 min on a recent phone. Later runs are incremental. The 
 |---|---|
 | `crates/ghostty-vt/build.rs`: map `*-linux-android` → Zig target | upstream panics on any target not in its table |
 | `target_os = "linux"` → `any(linux, android)` across `src/` | Rust treats Android as its own OS; without this herdr falls back to `platform/fallback.rs`, which stubs out `/proc` foreground-process, cwd, and session detection (that is, agent detection) |
+| `crates/ghostty-vt`: 32-bit builds compile the bindings without bindgen's layout checks | the committed bindings are generated on a 64-bit host, so their size/offset checks only hold there; bindgen emits identical declarations for all four Android targets, and `build.rs` refuses bindings with target-sized blobs |
 | `vendor/libghostty-vt` `page.zig`: `MetaLayout.alignment` typed `usize` | Zig narrows the comptime `@max` to `u3` on 32-bit x86 (alignment 4), which breaks a comptime assert; also unfixed in Ghostty `main` |
 | `platform/linux.rs`: logind shutdown hook stays `linux`-only | Android has no system D-Bus; `platform/mod.rs`'s no-op is used instead |
 | `update.rs`: Android reports OS `android` | stops `herdr update` from replacing this build with the glibc `linux-aarch64` release |
