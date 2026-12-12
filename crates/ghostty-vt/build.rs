@@ -10,8 +10,11 @@ fn zig_target(target: &str) -> &str {
         "x86_64-unknown-linux-musl" => "x86_64-linux-musl",
         "aarch64-unknown-linux-musl" => "aarch64-linux-musl",
         // Termux / Android (bionic). Needs ANDROID_NDK_HOME; see scripts/termux/.
+        // Zig's baseline CPUs (ARMv7-A, Pentium 4) are within Android's ABIs.
         "aarch64-linux-android" => "aarch64-linux-android",
+        "armv7-linux-androideabi" => "arm-linux-androideabi",
         "x86_64-linux-android" => "x86_64-linux-android",
+        "i686-linux-android" => "x86-linux-android",
         "x86_64-apple-darwin" => "x86_64-macos",
         "aarch64-apple-darwin" => "aarch64-macos",
         "aarch64-apple-ios" => "aarch64-ios",

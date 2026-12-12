@@ -1,4 +1,4 @@
-# herdr on Termux (Android, aarch64)
+# herdr on Termux (Android)
 
 Unofficial port of [herdrdev/herdr](https://github.com/herdrdev/herdr). It is not supported upstream, so please don't report port issues there.
 
@@ -8,7 +8,7 @@ Unofficial port of [herdrdev/herdr](https://github.com/herdrdev/herdr). It is no
 curl -fsSL https://raw.githubusercontent.com/ycinhdj/herdr-termux/termux/scripts/termux/install.sh | sh
 ```
 
-Release binaries are cross-built by [`termux.yml`](../../.github/workflows/termux.yml) with the Android NDK (API 29, aarch64). CI checks that they link only bionic system libraries and publishes a `.sha256` alongside each one; `install.sh` verifies it. `herdr update` is disabled on Android; reinstall from Releases instead.
+Release binaries are cross-built by [`termux.yml`](../../.github/workflows/termux.yml) with the Android NDK (API 29) for all four Termux architectures (`aarch64`, `arm`, `x86_64`, `i686`), as assets named `herdr-android-<arch>` after `dpkg --print-architecture`. CI checks that they link only bionic system libraries and publishes a `.sha256` alongside each one; `install.sh` verifies it. `herdr update` is disabled on Android; reinstall from Releases instead.
 
 ## Build on the device
 
@@ -17,7 +17,7 @@ pkg install rust curl python patch clang
 scripts/termux/build.sh --install     # -> $PREFIX/bin/herdr
 ```
 
-First run: about 10–15 min on a recent phone. Later runs are incremental.
+First run: about 10–15 min on a recent phone. Later runs are incremental. The on-device toolchain setup (Zig download, NDK shim) is written for `aarch64`; other architectures use the CI builds.
 
 ## What the port changes
 

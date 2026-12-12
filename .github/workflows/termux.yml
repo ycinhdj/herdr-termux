@@ -1,4 +1,4 @@
-# Termux port: cross-build herdr for Android aarch64 and publish releases.
+# Termux port: cross-build herdr for every Termux architecture and publish releases.
 #
 # Channels: `termux` (stable, follows upstream vX.Y.Z releases) and
 # `termux-preview` (follows upstream preview-* builds). Releases are named
@@ -6,6 +6,9 @@
 #   - a push to either branch whose upstream base has no release yet publishes -1
 #   - every automatic preview publish (termux-channel.yml) publishes the next N
 #   - re-release stable port fixes by pushing a tag, e.g. termux-v0.9.5-2
+#
+# Assets are named by Termux's own architecture names (dpkg --print-architecture),
+# which is what scripts/termux/install.sh looks for.
 #
 # Also called by termux-channel.yml to build sync branches before they land.
 # The GitHub runner ships a real Android NDK, so none of the on-device
@@ -42,17 +45,17 @@ env:
   CARGO_TERM_COLOR: always
   RUST_TOOLCHAIN_VERSION: 1.96.1
   ZIG_VERSION: 0.16.0
-  TARGET: aarch64-linux-android
   # Matches Zig's default Android API level, which libghostty-vt is built for.
   ANDROID_API: "29"
   ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/.zig-cache
   ZIG_LOCAL_CACHE_DIR: ${{ github.workspace }}/.zig-cache
 
 jobs:
-  build:
+  plan:
     runs-on: ubuntu-24.04
     outputs:
       channel: ${{ steps.plan.outputs.channel }}
+      base: ${{ steps.plan.outputs.base }}
       release: ${{ steps.plan.outputs.release }}
       tag: ${{ steps.plan.outputs.tag }}
       sha: ${{ steps.plan.outputs.sha }}
@@ -66,6 +69,14 @@ jobs:
       - name: Check linux cfg gates cover android
         run: scripts/termux/check-cfg.sh
 
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # v1
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN_VERSION }}
+          components: rustfmt
+
+      - name: rustfmt
+        run: cargo fmt --check
+
       - name: Plan channel and release
         id: plan
         env:
@@ -76,12 +87,11 @@ jobs:
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
           scripts/termux/fetch-upstream.sh
-          ref=$REF
           if [ -n "$INPUT_CHANNEL" ]; then channel=$INPUT_CHANNEL
           elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             [ "$GITHUB_BASE_REF" = termux-preview ] && channel=preview || channel=stable
           else
-            case "$ref" in *termux-preview*) channel=preview ;; *) channel=stable ;; esac
+            case "$REF" in *termux-preview*) channel=preview ;; *) channel=stable ;; esac
           fi
           base=$(scripts/termux/upstream-base.sh "$channel" HEAD)
 
@@ -103,14 +113,31 @@ jobs:
             echo "tag=$tag"; echo "sha=$(git rev-parse HEAD)"
           } >> "$GITHUB_OUTPUT"
 
+  build:
+    needs: plan
+    name: build (${{ matrix.arch }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # arch = Termux's name; clang = the NDK's compiler prefix for the target.
+          - { arch: aarch64, target: aarch64-linux-android, clang: aarch64-linux-android, linker: linker64 }
+          - { arch: arm, target: armv7-linux-androideabi, clang: armv7a-linux-androideabi, linker: linker }
+          - { arch: x86_64, target: x86_64-linux-android, clang: x86_64-linux-android, linker: linker64 }
+          - { arch: i686, target: i686-linux-android, clang: i686-linux-android, linker: linker }
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # v1
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN_VERSION }}
-          targets: ${{ env.TARGET }}
-          components: rustfmt
-
-      - name: rustfmt
-        run: cargo fmt --check
+          targets: ${{ matrix.target }}
 
       - uses: vercel-labs/setup-zig@83c1594f26b86da8a9a8ddd9b5ee5f3af0f96943 # v1.0.2
         with:
@@ -118,25 +145,29 @@ jobs:
 
       - uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # v2
         with:
-          key: ${{ env.TARGET }}-${{ steps.plan.outputs.channel }}
+          key: ${{ matrix.target }}-${{ needs.plan.outputs.channel }}
           save-if: ${{ github.event_name == 'push' }}
 
       - name: Restore Zig package cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .zig-cache
-          key: zig-${{ env.ZIG_VERSION }}-${{ env.TARGET }}-${{ hashFiles('vendor/libghostty-vt/build.zig.zon') }}
+          key: zig-${{ env.ZIG_VERSION }}-${{ matrix.target }}-${{ hashFiles('vendor/libghostty-vt/build.zig.zon') }}
 
       - name: Build
+        env:
+          CLANG: ${{ matrix.clang }}
         run: |
           ndk="${ANDROID_NDK_LATEST_HOME:?runner image has no NDK}"
           bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          upper=$(tr 'a-z-' 'A-Z_' <<<"$TARGET")
+          lower=${TARGET//-/_}
           export ANDROID_NDK_HOME="$ndk"
           export ZIG="$(command -v zig)"
-          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/${TARGET}${ANDROID_API}-clang"
-          export CC_aarch64_linux_android="$bin/${TARGET}${ANDROID_API}-clang"
-          export CXX_aarch64_linux_android="$bin/${TARGET}${ANDROID_API}-clang++"
-          export AR_aarch64_linux_android="$bin/llvm-ar"
+          export "CARGO_TARGET_${upper}_LINKER=$bin/${CLANG}${ANDROID_API}-clang"
+          export "CC_${lower}=$bin/${CLANG}${ANDROID_API}-clang"
+          export "CXX_${lower}=$bin/${CLANG}${ANDROID_API}-clang++"
+          export "AR_${lower}=$bin/llvm-ar"
           echo "NDK: $(basename "$ndk")"
           cargo build --release --locked --target "$TARGET"
 
@@ -145,13 +176,15 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .zig-cache
-          key: zig-${{ env.ZIG_VERSION }}-${{ env.TARGET }}-${{ hashFiles('vendor/libghostty-vt/build.zig.zon') }}
+          key: zig-${{ env.ZIG_VERSION }}-${{ matrix.target }}-${{ hashFiles('vendor/libghostty-vt/build.zig.zon') }}
 
       - name: Verify binary loads on Termux
+        env:
+          LINKER: ${{ matrix.linker }}
         run: |
           b="target/$TARGET/release/herdr"
           file "$b"
-          file "$b" | grep -q 'interpreter /system/bin/linker64'
+          file "$b" | grep -q "interpreter /system/bin/$LINKER"
           # Termux can only satisfy bionic system libraries.
           needed=$(readelf -d "$b" | awk '/NEEDED/ {gsub(/[][]/, "", $5); print $5}')
           echo "NEEDED: $needed"
@@ -159,62 +192,76 @@ jobs:
           if [ -n "$extra" ]; then echo "::error::unexpected shared libraries: $extra"; exit 1; fi
 
       - name: Package
-        env:
-          CHANNEL: ${{ steps.plan.outputs.channel }}
-          BASE: ${{ steps.plan.outputs.base }}
-          TAG: ${{ steps.plan.outputs.tag }}
         run: |
+          asset=herdr-android-${{ matrix.arch }}
           mkdir dist
-          cp "target/$TARGET/release/herdr" dist/herdr-android-aarch64
-          (cd dist && sha256sum herdr-android-aarch64 > herdr-android-aarch64.sha256)
-          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          {
-            if [ "$CHANNEL" = preview ]; then
-              echo "**Preview** build of herdr $version for **Termux** (Android aarch64), from upstream's preview [\`$BASE\`](https://github.com/herdrdev/herdr/releases/tag/$BASE) plus the port patches below. Newer than the stable channel and less tested."
-            else
-              echo "herdr $version for **Termux** (Android aarch64), built from upstream [\`$BASE\`](https://github.com/herdrdev/herdr/releases/tag/$BASE) plus the port patches below."
-            fi
-            echo
-            echo '```sh'
-            echo "curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/termux/scripts/termux/install.sh | HERDR_TERMUX_VERSION=${TAG:-<tag>} sh"
-            echo '```'
-            echo
-            echo "SHA-256: \`$(cut -d' ' -f1 dist/herdr-android-aarch64.sha256)\`"
-            echo
-            echo "Unofficial port, not supported by upstream. \`herdr update\` is disabled on Android; re-run the installer to update."
-            echo
-            echo "### Port patches on top of $BASE"
-            # Upstream cuts releases on side branches, so exclude every upstream tag.
-            git log --no-merges --format='- %s' HEAD --not --glob='refs/upstream-tags/*'
-          } > dist/RELEASE_NOTES.md
-          cat dist/RELEASE_NOTES.md
+          cp "target/$TARGET/release/herdr" "dist/$asset"
+          (cd dist && sha256sum "$asset" > "$asset.sha256")
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: herdr-android-aarch64-${{ steps.plan.outputs.channel }}
+          name: herdr-android-${{ matrix.arch }}-${{ needs.plan.outputs.channel }}
           path: dist/
           if-no-files-found: error
 
   release:
-    needs: build
-    if: needs.build.outputs.release == 'true'
+    needs: [plan, build]
+    if: needs.plan.outputs.release == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          name: herdr-android-aarch64-${{ needs.build.outputs.channel }}
+          pattern: herdr-android-*-${{ needs.plan.outputs.channel }}
           path: dist
+          merge-multiple: true
+
+      - name: Release notes
+        env:
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+          BASE: ${{ needs.plan.outputs.base }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          scripts/termux/fetch-upstream.sh
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          {
+            if [ "$CHANNEL" = preview ]; then
+              echo "**Preview** build of herdr $version for **Termux**, from upstream's preview [\`$BASE\`](https://github.com/herdrdev/herdr/releases/tag/$BASE) plus the port patches below. Newer than the stable channel and less tested."
+            else
+              echo "herdr $version for **Termux**, built from upstream [\`$BASE\`](https://github.com/herdrdev/herdr/releases/tag/$BASE) plus the port patches below."
+            fi
+            echo
+            echo '```sh'
+            echo "curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/termux/scripts/termux/install.sh | HERDR_TERMUX_VERSION=$TAG sh"
+            echo '```'
+            echo
+            echo "The installer picks the right binary for the device. Unofficial port, not supported by upstream. \`herdr update\` is disabled on Android; re-run the installer to update."
+            echo
+            echo "| Termux arch | asset | SHA-256 |"
+            echo "| --- | --- | --- |"
+            for arch in aarch64 arm x86_64 i686; do
+              echo "| \`$arch\` | \`herdr-android-$arch\` | \`$(cut -d' ' -f1 "dist/herdr-android-$arch.sha256")\` |"
+            done
+            echo
+            echo "### Port patches on top of $BASE"
+            # Upstream cuts releases on side branches, so exclude every upstream tag.
+            git log --no-merges --format='- %s' HEAD --not --glob='refs/upstream-tags/*'
+          } > RELEASE_NOTES.md
+          cat RELEASE_NOTES.md
 
       - uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3
         with:
-          tag_name: ${{ needs.build.outputs.tag }}
-          target_commitish: ${{ needs.build.outputs.sha }}
-          name: ${{ needs.build.outputs.tag }}
-          body_path: dist/RELEASE_NOTES.md
-          prerelease: ${{ needs.build.outputs.channel == 'preview' }}
-          make_latest: ${{ needs.build.outputs.channel == 'stable' }}
-          files: |
-            dist/herdr-android-aarch64
-            dist/herdr-android-aarch64.sha256
+          tag_name: ${{ needs.plan.outputs.tag }}
+          target_commitish: ${{ needs.plan.outputs.sha }}
+          name: ${{ needs.plan.outputs.tag }}
+          body_path: RELEASE_NOTES.md
+          prerelease: ${{ needs.plan.outputs.channel == 'preview' }}
+          make_latest: ${{ needs.plan.outputs.channel == 'stable' }}
+          files: dist/herdr-android-*

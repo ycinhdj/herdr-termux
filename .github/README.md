@@ -11,7 +11,7 @@
   <a href="../LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-666666?labelColor=333333" alt="Apache 2.0 license" /></a>
 </p>
 
-[herdr](https://github.com/herdrdev/herdr), the terminal runtime your coding agents live on, running natively on Android in [Termux](https://termux.dev). No proot, no glibc shim: it's a real bionic aarch64 binary with herdr's full `/proc`-based agent detection.
+[herdr](https://github.com/herdrdev/herdr), the terminal runtime your coding agents live on, running natively on Android in [Termux](https://termux.dev). No proot, no glibc shim: it's a real bionic binary with herdr's full `/proc`-based agent detection, built for every architecture Termux supports.
 
 > Unofficial port, not affiliated with or supported by herdr upstream. Please report problems here, not upstream.
 
@@ -21,7 +21,7 @@
 curl -fsSL https://raw.githubusercontent.com/ycinhdj/herdr-termux/termux/scripts/termux/install.sh | sh
 ```
 
-The installer checks it's running in Termux on aarch64, downloads the latest stable [release](https://github.com/ycinhdj/herdr-termux/releases), verifies its SHA-256, and installs to `$PREFIX/bin/herdr`. Re-run it to update. Pin a version with `HERDR_TERMUX_VERSION=termux-v0.9.5-1`.
+The installer checks it's running in Termux, picks the build for your device's architecture, downloads the latest stable [release](https://github.com/ycinhdj/herdr-termux/releases), verifies its SHA-256, and installs to `$PREFIX/bin/herdr`. Re-run it to update. Pin a version with `HERDR_TERMUX_VERSION=termux-v0.9.5-1`.
 
 Want upstream's newest work before it's released? The preview channel tracks upstream's preview builds and is published as pre-releases:
 
@@ -42,7 +42,7 @@ Everything else works as upstream documents: [quick start](https://herdr.dev/doc
 - **Updating:** `herdr update` is disabled on Android, because the upstream release is a glibc binary that can't run here. Re-run the install command instead.
 - **Remote machines:** `herdr --remote` keeps its SSH control sockets in `~/.h`. Android has no shared `/tmp`, and Termux paths are too long for socket names.
 - **Host shutdown and sleep hooks:** upstream listens to logind (D-Bus) to save session state before the machine shuts down or sleeps. Android has no D-Bus, so those hooks are left out; everything else about session state is unchanged.
-- **Requirements:** aarch64 and Android 10+ (API 29), which covers any phone from the last several years.
+- **Requirements:** Android 10+ (API 29) on any Termux architecture: `aarch64` (nearly every phone), `arm` (older 32-bit phones), `x86_64` and `i686` (Chromebooks, emulators). Only `aarch64` is tested on real hardware; the others are built and link-checked by CI.
 
 ## how it's built
 
