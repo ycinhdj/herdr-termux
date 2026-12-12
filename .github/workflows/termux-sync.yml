@@ -2,8 +2,8 @@
 # sync/<tag> branch and open a PR into termux.
 #
 # The import is one commit (scripts/termux/import-upstream.sh) that leaves out
-# .github/workflows: upstream CI is disabled in this fork, and GITHUB_TOKEN may
-# not push workflow-file changes. That keeps this job runnable with the built-in
+# .github, which this fork owns (upstream CI and governance are removed here, and
+# GITHUB_TOKEN may not push workflow-file changes). That keeps this job runnable with the built-in
 # token alone. Real conflicts become a draft PR with the markers committed, so
 # they arrive as a PR to resolve rather than a failed run.
 #
@@ -91,7 +91,7 @@ jobs:
           git push origin "$branch"
 
           {
-            echo "Imports upstream [\`$latest\`](https://github.com/herdrdev/herdr/releases/tag/$latest) into the termux port (previous base \`$base\`), excluding upstream's \`.github/workflows\`."
+            echo "Imports upstream [\`$latest\`](https://github.com/herdrdev/herdr/releases/tag/$latest) into the termux port (previous base \`$base\`), excluding upstream's \`.github\`."
             echo
             echo "$status"
             echo

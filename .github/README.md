@@ -42,7 +42,7 @@ Everything else works as upstream documents: [quick start](https://herdr.dev/doc
 
 Release binaries are cross-built by GitHub Actions with the Android NDK ([`termux.yml`](workflows/termux.yml)) and checked to link only bionic system libraries. You can also build on the phone itself with [`scripts/termux/build.sh`](../scripts/termux/build.sh). [`scripts/termux/README.md`](../scripts/termux/README.md) explains every patch and toolchain workaround (Zig 0.16 on Android, SELinux, the missing `/proc` children file, and so on).
 
-`master` mirrors upstream untouched. `termux` carries the port, and a weekly workflow imports each new upstream release as a PR.
+`termux` carries the port; a weekly workflow imports each new upstream release as a PR. Found a Termux-specific bug? [Open an issue](https://github.com/ycinhdj/herdr-termux/issues/new/choose).
 
 ## uninstall
 
