@@ -1,24 +1,42 @@
 # Termux port: cross-build herdr for Android aarch64 and publish releases.
 #
-# Runs only in the fork (upstream never has this file). The GitHub runner ships
-# a real Android NDK and has working DNS, so none of the on-device workarounds
-# in scripts/termux/build.sh are needed here.
+# Channels: `termux` (stable, follows upstream vX.Y.Z releases) and
+# `termux-preview` (follows upstream preview-* builds). Releases are named
+# termux-<upstream base>-<N>: stable = latest release, preview = pre-release.
+#   - a push to either branch whose upstream base has no release yet publishes -1
+#   - every automatic preview publish (termux-channel.yml) publishes the next N
+#   - re-release stable port fixes by pushing a tag, e.g. termux-v0.9.5-2
+#
+# Also called by termux-channel.yml to build sync branches before they land.
+# The GitHub runner ships a real Android NDK, so none of the on-device
+# workarounds in scripts/termux/build.sh are needed here.
 name: termux
 
 on:
   push:
-    branches: [termux]
-    tags: ["termux-v*"]
+    branches: [termux, termux-preview]
+    tags: ["termux-v*", "termux-preview-*"]
   pull_request:
-    branches: [termux]
+    branches: [termux, termux-preview]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+      channel:
+        type: string
+        required: true
+      release:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: termux-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  group: termux-${{ inputs.ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -33,14 +51,57 @@ env:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    outputs:
+      channel: ${{ steps.plan.outputs.channel }}
+      release: ${{ steps.plan.outputs.release }}
+      tag: ${{ steps.plan.outputs.tag }}
+      sha: ${{ steps.plan.outputs.sha }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
+          ref: ${{ inputs.ref || github.ref }}
           fetch-depth: 0
           persist-credentials: false
 
       - name: Check linux cfg gates cover android
         run: scripts/termux/check-cfg.sh
+
+      - name: Plan channel and release
+        id: plan
+        env:
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_RELEASE: ${{ inputs.release }}
+          IS_CALL: ${{ inputs.ref != '' }}
+          REF: ${{ inputs.ref || github.ref }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          scripts/termux/fetch-upstream.sh
+          ref=$REF
+          if [ -n "$INPUT_CHANNEL" ]; then channel=$INPUT_CHANNEL
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            [ "$GITHUB_BASE_REF" = termux-preview ] && channel=preview || channel=stable
+          else
+            case "$ref" in *termux-preview*) channel=preview ;; *) channel=stable ;; esac
+          fi
+          base=$(scripts/termux/upstream-base.sh "$channel" HEAD)
+
+          # Highest existing release revision N of termux-<base>-N (0 if none).
+          last=$(git ls-remote --tags "$REPO_URL" "refs/tags/termux-$base-*" \
+            | sed -n "s|.*refs/tags/termux-$base-\([0-9][0-9]*\)\$|\1|p" | sort -n | tail -1)
+          last=${last:-0}
+          release=false tag=""
+          if [ "$IS_CALL" != true ] && [ "$GITHUB_REF_TYPE" = tag ]; then
+            release=true tag=$GITHUB_REF_NAME                # manual re-release
+          elif [ "$INPUT_RELEASE" = true ]; then
+            release=true tag="termux-$base-$((last + 1))"    # sync publish (preview)
+          elif [ "$IS_CALL" != true ] && [ "$GITHUB_EVENT_NAME" = push ] && [ "$last" = 0 ]; then
+            release=true tag="termux-$base-1"                # first build on a new upstream base
+          fi
+          echo "channel=$channel base=$base release=$release tag=$tag"
+          {
+            echo "channel=$channel"; echo "base=$base"; echo "release=$release"
+            echo "tag=$tag"; echo "sha=$(git rev-parse HEAD)"
+          } >> "$GITHUB_OUTPUT"
 
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # v1
         with:
@@ -57,7 +118,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # v2
         with:
-          key: ${{ env.TARGET }}
+          key: ${{ env.TARGET }}-${{ steps.plan.outputs.channel }}
           save-if: ${{ github.event_name == 'push' }}
 
       - name: Restore Zig package cache
@@ -98,50 +159,61 @@ jobs:
           if [ -n "$extra" ]; then echo "::error::unexpected shared libraries: $extra"; exit 1; fi
 
       - name: Package
+        env:
+          CHANNEL: ${{ steps.plan.outputs.channel }}
+          BASE: ${{ steps.plan.outputs.base }}
+          TAG: ${{ steps.plan.outputs.tag }}
         run: |
-          base=$(cat scripts/termux/UPSTREAM_BASE)
           mkdir dist
           cp "target/$TARGET/release/herdr" dist/herdr-android-aarch64
           (cd dist && sha256sum herdr-android-aarch64 > herdr-android-aarch64.sha256)
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           {
-            echo "herdr ${base#v} for **Termux** (Android aarch64), built from upstream [\`$base\`](https://github.com/herdrdev/herdr/releases/tag/$base) plus the port patches below."
+            if [ "$CHANNEL" = preview ]; then
+              echo "**Preview** build of herdr $version for **Termux** (Android aarch64), from upstream's preview [\`$BASE\`](https://github.com/herdrdev/herdr/releases/tag/$BASE) plus the port patches below. Newer than the stable channel and less tested."
+            else
+              echo "herdr $version for **Termux** (Android aarch64), built from upstream [\`$BASE\`](https://github.com/herdrdev/herdr/releases/tag/$BASE) plus the port patches below."
+            fi
             echo
             echo '```sh'
-            echo "curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/termux/scripts/termux/install.sh | HERDR_TERMUX_VERSION=${GITHUB_REF_NAME} sh"
+            echo "curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/termux/scripts/termux/install.sh | HERDR_TERMUX_VERSION=${TAG:-<tag>} sh"
             echo '```'
             echo
             echo "SHA-256: \`$(cut -d' ' -f1 dist/herdr-android-aarch64.sha256)\`"
             echo
-            echo "Unofficial port, not supported by upstream. Self-update (\`herdr update\`) is disabled on Android by design; install new releases from here."
+            echo "Unofficial port, not supported by upstream. \`herdr update\` is disabled on Android; re-run the installer to update."
             echo
-            echo "### Port patches on top of $base"
-            git log --no-merges --format='- %s' "$base"..HEAD
+            echo "### Port patches on top of $BASE"
+            git log --no-merges --format='- %s' "refs/upstream-tags/$BASE..HEAD"
           } > dist/RELEASE_NOTES.md
           cat dist/RELEASE_NOTES.md
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: herdr-android-aarch64
+          name: herdr-android-aarch64-${{ steps.plan.outputs.channel }}
           path: dist/
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/termux-v')
     needs: build
+    if: needs.build.outputs.release == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          name: herdr-android-aarch64
+          name: herdr-android-aarch64-${{ needs.build.outputs.channel }}
           path: dist
 
       - uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3
         with:
-          name: ${{ github.ref_name }}
+          tag_name: ${{ needs.build.outputs.tag }}
+          target_commitish: ${{ needs.build.outputs.sha }}
+          name: ${{ needs.build.outputs.tag }}
           body_path: dist/RELEASE_NOTES.md
-          make_latest: true
+          prerelease: ${{ needs.build.outputs.channel == 'preview' }}
+          make_latest: ${{ needs.build.outputs.channel == 'stable' }}
           files: |
             dist/herdr-android-aarch64
             dist/herdr-android-aarch64.sha256

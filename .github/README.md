@@ -21,7 +21,13 @@
 curl -fsSL https://raw.githubusercontent.com/ycinhdj/herdr-termux/termux/scripts/termux/install.sh | sh
 ```
 
-The installer checks it's running in Termux on aarch64, downloads the latest [release](https://github.com/ycinhdj/herdr-termux/releases), verifies its SHA-256, and installs to `$PREFIX/bin/herdr`. Re-run it to update. Pin a version with `HERDR_TERMUX_VERSION=termux-v0.9.5-1`.
+The installer checks it's running in Termux on aarch64, downloads the latest stable [release](https://github.com/ycinhdj/herdr-termux/releases), verifies its SHA-256, and installs to `$PREFIX/bin/herdr`. Re-run it to update. Pin a version with `HERDR_TERMUX_VERSION=termux-v0.9.5-1`.
+
+Want upstream's newest work before it's released? The preview channel tracks upstream's preview builds and is published as pre-releases:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ycinhdj/herdr-termux/termux/scripts/termux/install.sh | HERDR_TERMUX_CHANNEL=preview sh
+```
 
 Then start it where the work lives:
 
@@ -35,14 +41,14 @@ Everything else works as upstream documents: [quick start](https://herdr.dev/doc
 
 - **Updating:** `herdr update` is disabled on Android, because the upstream release is a glibc binary that can't run here. Re-run the install command instead.
 - **Remote machines:** `herdr --remote` keeps its SSH control sockets in `~/.h`. Android has no shared `/tmp`, and Termux paths are too long for socket names.
-- **Host shutdown hook:** upstream uses logind (D-Bus) to save session state just before the machine shuts down. Android has no D-Bus, so that hook is left out; everything else about session state is unchanged.
+- **Host shutdown and sleep hooks:** upstream listens to logind (D-Bus) to save session state before the machine shuts down or sleeps. Android has no D-Bus, so those hooks are left out; everything else about session state is unchanged.
 - **Requirements:** aarch64 and Android 10+ (API 29), which covers any phone from the last several years.
 
 ## how it's built
 
 Release binaries are cross-built by GitHub Actions with the Android NDK ([`termux.yml`](workflows/termux.yml)) and checked to link only bionic system libraries. You can also build on the phone itself with [`scripts/termux/build.sh`](../scripts/termux/build.sh). [`scripts/termux/README.md`](../scripts/termux/README.md) explains every patch and toolchain workaround (Zig 0.16 on Android, SELinux, the missing `/proc` children file, and so on).
 
-`termux` carries the port; a weekly workflow imports each new upstream release as a PR. Found a Termux-specific bug? [Open an issue](https://github.com/ycinhdj/herdr-termux/issues/new/choose).
+`termux` (stable) follows upstream releases and `termux-preview` follows upstream previews, both by real merges, so the history is upstream's plus the port. A daily workflow merges new upstream builds: preview publishes automatically once it builds green, stable arrives as a PR. Found a Termux-specific bug? [Open an issue](https://github.com/ycinhdj/herdr-termux/issues/new/choose).
 
 ## uninstall
 

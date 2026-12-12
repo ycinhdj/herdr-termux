@@ -1,112 +1,39 @@
-# Weekly: when upstream publishes a newer stable release, import it onto a
-# sync/<tag> branch and open a PR into termux.
-#
-# The import is one commit (scripts/termux/import-upstream.sh) that leaves out
-# .github, which this fork owns (upstream CI and governance are removed here, and
-# GITHUB_TOKEN may not push workflow-file changes). That keeps this job runnable with the built-in
-# token alone. Real conflicts become a draft PR with the markers committed, so
-# they arrive as a PR to resolve rather than a failed run.
-#
-# Needs "Allow GitHub Actions to create and approve pull requests". Events made
-# with GITHUB_TOKEN do not trigger workflows, so the build is dispatched
-# explicitly on the new branch; its result shows on the PR's head commit.
+# Daily: keep both channels on upstream (see termux-channel.yml for the steps).
+#   stable  (termux)         <- upstream releases vX.Y.Z, via a PR you merge
+#   preview (termux-preview) <- upstream preview-* builds and termux's port
+#                               changes, published automatically when green
+# Everything runs on GITHUB_TOKEN; needs "Allow GitHub Actions to create and
+# approve pull requests".
 name: termux-sync
 
 on:
   schedule:
-    - cron: "23 5 * * 1"
+    - cron: "23 5 * * *"
   workflow_dispatch:
     inputs:
-      ref:
-        description: "Test only: import this upstream branch/ref instead of the newest release (opens a draft PR)"
-        required: false
-        default: ""
+      channel:
+        type: choice
+        options: [both, stable, preview]
+        default: both
 
 permissions:
   contents: write
   pull-requests: write
-  actions: write
+  statuses: write
 
 concurrency:
   group: termux-sync
   cancel-in-progress: false
 
 jobs:
-  sync:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-        with:
-          ref: termux
-          fetch-depth: 0
+  stable:
+    if: github.event_name == 'schedule' || inputs.channel != 'preview'
+    uses: ./.github/workflows/termux-channel.yml
+    with:
+      channel: stable
 
-      - name: Import newer upstream release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TEST_REF: ${{ inputs.ref }}
-        run: |
-          base=$(cat scripts/termux/UPSTREAM_BASE)
-          git remote add upstream https://github.com/herdrdev/herdr.git
-          git fetch --quiet --no-tags upstream "+refs/tags/v*:refs/tags/upstream/v*"
-          test_ref="${TEST_REF:-}"
-          draft=""
-          if [ -n "$test_ref" ]; then
-            git fetch --quiet --no-tags upstream "+$test_ref:refs/tags/upstream/test-target"
-            latest="test-$(git rev-parse --short refs/tags/upstream/test-target)"
-            git tag -f "upstream/$latest" refs/tags/upstream/test-target >/dev/null
-            draft="--draft"
-          else
-            latest=$(git tag -l 'upstream/v*' | sed 's|^upstream/||' \
-              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
-          fi
-          echo "base=$base latest=$latest"
-          if [ -z "$test_ref" ] && { [ -z "$latest" ] || [ "$(printf '%s\n%s\n' "$base" "$latest" | sort -V | tail -1)" = "$base" ]; }; then
-            echo "termux is on the latest upstream release ($base)"; exit 0
-          fi
-
-          branch="sync/$latest"
-          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
-            echo "$branch already exists; nothing to do"; exit 0
-          fi
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$branch"
-
-          if scripts/termux/import-upstream.sh "upstream/$base" "upstream/$latest" "$latest" 2> "$RUNNER_TEMP/import.log"; then
-            status="Imported cleanly."
-          else
-            cat "$RUNNER_TEMP/import.log"
-            conflicts=$(git diff --name-only --diff-filter=U)
-            [ -n "$conflicts" ] || { echo "::error::import failed without conflicts"; exit 1; }
-            git add -A
-            echo "$latest" > scripts/termux/UPSTREAM_BASE
-            git add scripts/termux/UPSTREAM_BASE
-            git commit -q -m "chore(termux): import upstream $latest (conflicts to resolve)"
-            draft="--draft"
-            status=$(printf '**Conflicts** — the markers are committed; resolve these before merging:\n```\n%s\n```' "$conflicts")
-          fi
-
-          gates=$(scripts/termux/check-cfg.sh 2>&1 || true)
-          git push origin "$branch"
-
-          {
-            echo "Imports upstream [\`$latest\`](https://github.com/herdrdev/herdr/releases/tag/$latest) into the termux port (previous base \`$base\`), excluding upstream's \`.github\`."
-            echo
-            echo "$status"
-            echo
-            echo "#### cfg gate check"
-            echo '```'; echo "$gates"; echo '```'
-            echo "New \`target_os = \"linux\"\` gates must be widened to android (or allowlisted in \`scripts/termux/cfg-allowlist.txt\`)."
-            echo
-            echo "The \`termux\` build is dispatched on this branch; its check appears on the head commit."
-            echo
-            echo "After merging, publish: \`git tag termux-${latest}-1 && git push origin termux-${latest}-1\`."
-          } > pr-body.md
-
-          title="sync: import upstream $latest"
-          [ -z "$test_ref" ] || title="[test, do not merge] $title (upstream $test_ref)"
-          # --repo matters: in a fork, gh otherwise targets the parent repository.
-          gh pr create --repo "$GITHUB_REPOSITORY" $draft --base termux --head "$branch" \
-            --title "$title" --body-file pr-body.md
-          gh workflow run termux.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
+  preview:
+    if: github.event_name == 'schedule' || inputs.channel != 'stable'
+    uses: ./.github/workflows/termux-channel.yml
+    with:
+      channel: preview

@@ -1,0 +1,168 @@
+# One channel's sync pipeline, called by termux-sync.yml.
+#
+#   merge   - if upstream published a newer tag for the channel (stable: vX.Y.Z,
+#             preview: preview-*), or termux has port changes preview lacks,
+#             merge them onto sync/<channel>/<label> with real history
+#             (scripts/termux/merge-upstream.sh keeps this fork's .github).
+#   build   - termux.yml on that branch; its result is posted as a commit status.
+#   finish  - preview: fast-forward termux-preview, which then releases.
+#             stable: open a PR into termux; merging it releases.
+#             Conflicts or a failed build: a draft PR to fix by hand.
+name: termux-channel
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        type: string
+        required: true
+
+permissions:
+  contents: write
+  pull-requests: write
+  statuses: write
+
+jobs:
+  merge:
+    runs-on: ubuntu-24.04
+    outputs:
+      branch: ${{ steps.merge.outputs.branch }}
+      target: ${{ steps.merge.outputs.target }}
+      label: ${{ steps.merge.outputs.label }}
+      status: ${{ steps.merge.outputs.status }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          fetch-depth: 0
+
+      - name: Merge upstream onto a sync branch
+        id: merge
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          scripts/termux/fetch-upstream.sh
+          target=termux; [ "$CHANNEL" = preview ] && target=termux-preview
+          git fetch --quiet origin "+refs/heads/termux:refs/remotes/origin/termux" "+refs/heads/$target:refs/remotes/origin/$target"
+
+          latest=$(scripts/termux/upstream-base.sh "$CHANNEL" --latest)
+          current=$(scripts/termux/upstream-base.sh "$CHANNEL" "origin/$target")
+          need_upstream=false need_port=false
+          git merge-base --is-ancestor "refs/upstream-tags/$latest" "origin/$target" || need_upstream=true
+          if [ "$CHANNEL" = preview ] && ! git merge-base --is-ancestor origin/termux origin/termux-preview; then
+            need_port=true
+          fi
+          echo "channel=$CHANNEL target=$target current=$current latest=$latest need_upstream=$need_upstream need_port=$need_port"
+          if [ "$need_upstream" = false ] && [ "$need_port" = false ]; then
+            echo "$target is up to date"; exit 0
+          fi
+
+          label=$latest
+          [ "$need_upstream" = true ] || label="termux-$(git rev-parse --short origin/termux)"
+          branch="sync/$CHANNEL/$label"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "$branch already exists (a sync is pending review)"; exit 0
+          fi
+          git switch -c "$branch" "origin/$target"
+
+          status=clean
+          if [ "$need_port" = true ] && ! git merge --no-ff -m "Merge termux into termux-preview" origin/termux; then
+            status=conflicts
+          fi
+          if [ "$status" = clean ] && [ "$need_upstream" = true ]; then
+            scripts/termux/merge-upstream.sh "refs/upstream-tags/$latest" "$latest" || status=conflicts
+          fi
+          if [ "$status" = conflicts ]; then
+            conflicts=$(git diff --name-only --diff-filter=U)
+            git add -A
+            git commit -q --no-edit
+          fi
+          git push --quiet origin "$branch"
+
+          if [ "$status" = conflicts ]; then
+            {
+              echo "Merging $label into \`$target\` conflicts. The conflict markers are committed on this branch; resolve them here, then mark this PR ready."
+              echo; echo '```'; echo "$conflicts"; echo '```'
+            } > pr-body.md
+            gh pr create --repo "$GITHUB_REPOSITORY" --draft --base "$target" --head "$branch" \
+              --title "sync($CHANNEL): $label (conflicts)" --body-file pr-body.md
+          fi
+          {
+            echo "branch=$branch"; echo "target=$target"; echo "label=$label"; echo "status=$status"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: merge
+    if: needs.merge.outputs.status == 'clean'
+    uses: ./.github/workflows/termux.yml
+    with:
+      ref: ${{ needs.merge.outputs.branch }}
+      channel: ${{ inputs.channel }}
+
+  finish:
+    needs: [merge, build]
+    if: always() && needs.merge.outputs.status == 'clean'
+    runs-on: ubuntu-24.04
+    outputs:
+      published: ${{ steps.finish.outputs.published }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          fetch-depth: 0
+
+      - name: Publish, or open a PR
+        id: finish
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          BRANCH: ${{ needs.merge.outputs.branch }}
+          TARGET: ${{ needs.merge.outputs.target }}
+          LABEL: ${{ needs.merge.outputs.label }}
+          BUILD: ${{ needs.build.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --quiet origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" "+refs/heads/$TARGET:refs/remotes/origin/$TARGET"
+          sha=$(git rev-parse "origin/$BRANCH")
+          state=failure; [ "$BUILD" = success ] && state=success
+          gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state="$state" \
+            -f context="termux / build" -f target_url="$RUN_URL" -f description="Android aarch64 cross-build ($BUILD)"
+
+          pr() { # $1 = --draft or "", $2 = title, $3 = body
+            printf '%s\n' "$3" > pr-body.md
+            gh pr create --repo "$GITHUB_REPOSITORY" $1 --base "$TARGET" --head "$BRANCH" --title "$2" --body-file pr-body.md
+          }
+
+          if [ "$BUILD" != success ]; then
+            pr --draft "sync($CHANNEL): $LABEL (build failing)" \
+              "Merging $LABEL into \`$TARGET\` builds red: $RUN_URL. Fix on this branch (usually new \`target_os = \"linux\"\` gates, see scripts/termux/check-cfg.sh), then mark ready."
+            exit 0
+          fi
+
+          if [ "$CHANNEL" = preview ]; then
+            # Preview publishes without review: fast-forward and release.
+            if git merge-base --is-ancestor "origin/$TARGET" "$sha" \
+              && git push --quiet origin "$sha:refs/heads/$TARGET"; then
+              git push --quiet origin --delete "$BRANCH"
+              echo "published=true" >> "$GITHUB_OUTPUT"
+              echo "termux-preview now at $sha ($LABEL)"
+            else
+              pr "" "sync(preview): $LABEL" \
+                "Builds green, but \`termux-preview\` could not be fast-forwarded automatically (it moved, or the merge changes workflow files, which the built-in token may not push). Merge this PR to publish."
+            fi
+          else
+            pr "" "sync(stable): upstream $LABEL" \
+              "Merges upstream [\`$LABEL\`](https://github.com/herdrdev/herdr/releases/tag/$LABEL) into \`termux\` with real history (this fork's \`.github\` kept). Cross-build is green: $RUN_URL. Merging publishes \`termux-$LABEL-1\` automatically."
+          fi
+
+  release:
+    needs: [merge, finish]
+    if: always() && needs.finish.outputs.published == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/termux.yml
+    with:
+      ref: termux-preview
+      channel: preview
+      release: true
