@@ -2475,7 +2475,11 @@ fn homebrew_release_notes_body_from_manifest(
 // ---------------------------------------------------------------------------
 
 fn platform_target() -> (&'static str, &'static str) {
-    let os = if cfg!(target_os = "linux") {
+    // Android (Termux) must never take the glibc linux asset: no "android-*" asset
+    // exists, so self-update fails cleanly and the user rebuilds from the fork.
+    let os = if cfg!(target_os = "android") {
+        "android"
+    } else if cfg!(target_os = "linux") {
         "linux"
     } else if cfg!(target_os = "macos") {
         "macos"
