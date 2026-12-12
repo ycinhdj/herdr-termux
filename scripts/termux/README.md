@@ -8,7 +8,7 @@ Unofficial port of [herdrdev/herdr](https://github.com/herdrdev/herdr). It is no
 curl -fsSL https://raw.githubusercontent.com/ycinhdj/herdr-termux/termux/scripts/termux/install.sh | sh
 ```
 
-Release binaries are cross-built by [`termux.yml`](../../.github/workflows/termux.yml) with the Android NDK (API 29) for all four Termux architectures (`aarch64`, `arm`, `x86_64`, `i686`), as assets named `herdr-android-<arch>` after `dpkg --print-architecture`. CI checks that they link only bionic system libraries and publishes a `.sha256` alongside each one; `install.sh` verifies it. `herdr update` is disabled on Android; reinstall from Releases instead.
+Release binaries are cross-built by [`termux.yml`](../../.github/workflows/termux.yml) with the Android NDK (API 29) for all four Termux architectures (`aarch64`, `arm`, `x86_64`, `i686`), named after `dpkg --print-architecture`. CI checks that they link only bionic system libraries, then [`package.sh`](package.sh) packs each one as `herdr_<version>_<arch>.deb` (installs to `$PREFIX/bin/herdr`, owned by dpkg) and `herdr-android-<arch>.tar.xz` (bare binary + LICENSE); one `SHA256SUMS` covers all assets. `install.sh` checks the `.deb` against it and installs it with `dpkg -i`. Package versions are `<version>-<N>` for stable and `<version>+preview.<yyyymmdd>.<sha>-<N>` for preview. `herdr update` is disabled on Android; reinstall from Releases instead.
 
 ## Build on the device
 

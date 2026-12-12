@@ -1,5 +1,6 @@
 #!/bin/sh
-# Install herdr for Termux from the latest GitHub release.
+# Install herdr for Termux from the latest GitHub release, as a dpkg package
+# (remove it with: pkg uninstall herdr).
 #
 #   curl -fsSL https://raw.githubusercontent.com/ycinhdj/herdr-termux/termux/scripts/termux/install.sh | sh
 #
@@ -29,7 +30,7 @@ case "$arch" in
 esac
 # 64-bit-only devices ship no 32-bit linker, and vice versa.
 [ -e "/system/bin/$linker" ] || die "this device cannot run $arch programs (no /system/bin/$linker)"
-ASSET=herdr-android-$arch
+command -v dpkg >/dev/null 2>&1 || die "dpkg is missing; this does not look like a Termux install"
 
 channel=${HERDR_TERMUX_CHANNEL:-stable}
 if [ -n "${HERDR_TERMUX_VERSION:-}" ]; then
@@ -55,13 +56,26 @@ tmp=$(mktemp -d "${TMPDIR:-$PREFIX/tmp}/herdr-install.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
 say "downloading ${tag:-latest stable release} ($arch)"
-curl -fsSL "$url/$ASSET" -o "$tmp/$ASSET" \
-  || die "${tag:-the latest release} has no $arch build ($ASSET)"
-curl -fsSL "$url/$ASSET.sha256" -o "$tmp/$ASSET.sha256"
-(cd "$tmp" && sha256sum -c "$ASSET.sha256" >/dev/null 2>&1) \
-  || die "checksum mismatch; nothing was installed"
-
-chmod 755 "$tmp/$ASSET"
-mv -f "$tmp/$ASSET" "$PREFIX/bin/herdr"
+if curl -fsSL "$url/SHA256SUMS" -o "$tmp/SHA256SUMS" 2>/dev/null; then
+  # Releases ship one .deb per architecture, named herdr_<version>_<arch>.deb.
+  deb=$(sed -n "s/^[0-9a-f]\{64\}  \(herdr_[^ /]*_$arch\.deb\)\$/\1/p" "$tmp/SHA256SUMS" | head -n 1)
+  [ -n "$deb" ] || die "${tag:-the latest release} has no $arch package"
+  curl -fsSL "$url/$deb" -o "$tmp/$deb" || die "download of $deb failed"
+  (cd "$tmp" && grep "  $deb\$" SHA256SUMS | sha256sum -c - >/dev/null 2>&1) \
+    || die "checksum mismatch; nothing was installed"
+  dpkg -i "$tmp/$deb" >/dev/null || die "dpkg could not install $deb"
+else
+  # Releases before termux-v0.9.5-3 ship bare binaries with a .sha256 each.
+  asset=herdr-android-$arch
+  curl -fsSL "$url/$asset" -o "$tmp/$asset" \
+    || die "${tag:-the latest release} has no $arch build ($asset)"
+  curl -fsSL "$url/$asset.sha256" -o "$tmp/$asset.sha256"
+  (cd "$tmp" && sha256sum -c "$asset.sha256" >/dev/null 2>&1) \
+    || die "checksum mismatch; nothing was installed"
+  chmod 755 "$tmp/$asset"
+  # A bare binary must not sit under a dpkg record claiming another version.
+  if dpkg -s herdr >/dev/null 2>&1; then dpkg -r herdr >/dev/null; fi
+  mv -f "$tmp/$asset" "$PREFIX/bin/herdr"
+fi
 say "installed $("$PREFIX/bin/herdr" --version) to $PREFIX/bin/herdr"
 say "run 'herdr' to start; docs: https://herdr.dev/docs/quick-start/"
