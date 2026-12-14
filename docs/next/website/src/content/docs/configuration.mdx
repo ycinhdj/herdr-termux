@@ -307,6 +307,20 @@ text = "#cdd6f4"
 
 The active palette is applied in this order: built-in theme, `[theme.custom]`, then `[theme.custom.light]` or `[theme.custom.dark]`. Omitting the mode subtables preserves the existing shared override behavior.
 
+A backdrop draws a GIF or PNG behind the sidebar and empty pane space, wherever cells use the terminal background. Cells holding text keep the plain terminal background, so text stays readable.
+
+```toml
+[theme]
+backdrop = "neon-city"
+backdrop_opacity = 55
+backdrop_fps = 8
+backdrop_detail = "normal"
+```
+
+`backdrop` is `off` by default. Put a GIF or PNG in a `backdrops` folder next to the config file and set `backdrop` to its name without the extension, such as `backdrop = "neon-city"` for `backdrops/neon-city.gif`. A path to an image anywhere else also works; relative paths start at the config folder. Settings has a backdrop tab that lists every choice and previews it as you move through the list.
+
+The image fills the whole screen, centred; whatever does not fit on the sides is cropped. Small pixel art looks best, because each terminal cell shows two pixels; `backdrop_detail = "high"` draws four per cell (2x2) for sharper edges, though each cell still holds only two colours. Animated GIFs play at their own speed, capped by `backdrop_fps`; set it to `0` to show a still frame. `backdrop_opacity` fades the image toward the theme's panel color; even at `100` it stays muted so pane text remains readable. Set `panel_bg = "reset"` under `[theme.custom]` to let the backdrop show behind panels too. Still images cost nothing after the first frame, while animations repaint the screen on every frame. The backdrop is drawn by each client from its own config, so it does not affect other clients or SSH machines.
+
 ## UI and sidebar
 
 The sidebar is the main Herdr dashboard. Search `ui.` in the [Config reference](/docs/config-reference/) for sizing, collapsed mode, Agent panel ordering, mouse behavior, pane borders, and other presentation settings.
