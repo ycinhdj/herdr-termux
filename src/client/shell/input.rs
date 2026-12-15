@@ -165,6 +165,7 @@ impl ClientShellState {
         let Some(report) = crate::raw_input::parse_sgr_mouse_report(data) else {
             return ClientShellInput::default();
         };
+        self.hold_backdrop(std::time::Instant::now());
         let Some((column, row)) = geometry.cell(report.x, report.y) else {
             return ClientShellInput::default();
         };
@@ -222,6 +223,17 @@ impl ClientShellState {
 
     pub(crate) fn handle_raw_events(&mut self, events: Vec<RawInputEvent>) -> ClientShellInput {
         let mut outcome = ClientShellInput::default();
+        if events.iter().any(|event| {
+            matches!(
+                event,
+                RawInputEvent::Key(_)
+                    | RawInputEvent::Text(_)
+                    | RawInputEvent::Paste(_)
+                    | RawInputEvent::Mouse(_)
+            )
+        }) {
+            self.hold_backdrop(std::time::Instant::now());
+        }
         if !events.is_empty() && self.endpoint_error.take().is_some() {
             self.endpoint_error_deadline = None;
             outcome.repaint = true;

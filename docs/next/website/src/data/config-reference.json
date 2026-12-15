@@ -65,6 +65,30 @@
           "description": "Theme name used when `auto_switch` selects a light appearance."
         },
         {
+          "key": "theme.backdrop",
+          "type": "string",
+          "default": "\"off\"",
+          "description": "GIF or PNG drawn behind cells that use the terminal background: `off`, the name of an image in the `backdrops` folder next to the config file, or a path to one."
+        },
+        {
+          "key": "theme.backdrop_opacity",
+          "type": "integer",
+          "default": "55",
+          "description": "Backdrop strength from 0 to 100. Lower values fade the image toward the panel color; `100` stays muted enough for text to remain readable."
+        },
+        {
+          "key": "theme.backdrop_fps",
+          "type": "integer",
+          "default": "8",
+          "description": "Backdrop frame rate cap, up to 30. `0` shows a still frame."
+        },
+        {
+          "key": "theme.backdrop_detail",
+          "type": "string",
+          "default": "\"normal\"",
+          "description": "Backdrop pixel density: `normal` draws two pixels per cell, `high` draws four (2x2). Each cell still holds only two colours, so `high` sharpens edges more than colour detail."
+        },
+        {
           "key": "theme.custom.accent",
           "type": "color",
           "default": "unset",

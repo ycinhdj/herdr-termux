@@ -77,6 +77,14 @@ const DEFAULT_CONFIG: &str = r##"# herdr configuration
 #                  vesper
 # name = "catppuccin"
 
+# GIF/PNG backdrop behind the sidebar and empty pane space: "off", or the
+# name of a GIF/PNG you put in the backdrops/ folder next to this file
+# (Settings > backdrop lists them).
+# backdrop = "off"
+# backdrop_opacity = 55   # 0-100
+# backdrop_fps = 8        # 0 = still frame
+# backdrop_detail = "normal"  # "high" = 2x2 pixels per cell
+
 # Follow host terminal light/dark appearance and switch Herdr UI themes.
 # Existing manual behavior is unchanged unless this is true.
 # auto_switch = false

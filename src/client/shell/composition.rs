@@ -720,6 +720,13 @@ impl ClientShellState {
             self.hits.pane_splits.clear();
             self.hits.popup = None;
         }
+        backdrop::paint(
+            &mut frame,
+            &self.config.backdrop,
+            self.config.palette.panel_bg,
+            self.backdrop_clock,
+            &mut self.backdrop_cache,
+        );
         let graphics = self.compose_graphics(layout, &occlusion);
         Some(crate::client::frame_output::ComposedFrame { frame, graphics })
     }

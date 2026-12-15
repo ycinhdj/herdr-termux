@@ -69,6 +69,19 @@ pub struct ThemeConfig {
     pub light_name: Option<String>,
     /// Custom overrides — applied on top of the selected base theme.
     pub custom: Option<CustomThemeColors>,
+    /// GIF or PNG drawn behind cells with the terminal background: "off", the
+    /// name of an image in the `backdrops` folder next to the config file, or a
+    /// path to one.
+    /// Default: "off".
+    pub backdrop: Option<String>,
+    /// Backdrop strength, 0-100. Lower values fade it toward the panel color.
+    /// Default: 55.
+    pub backdrop_opacity: Option<u8>,
+    /// Backdrop frame rate cap, up to 30; 0 shows a still frame. Default: 8.
+    pub backdrop_fps: Option<u8>,
+    /// Backdrop pixel density: "normal" draws two pixels per cell, "high"
+    /// draws four (2x2), at two colours per cell. Default: "normal".
+    pub backdrop_detail: Option<String>,
 }
 
 impl ThemeConfig {
@@ -92,9 +105,19 @@ impl ThemeConfig {
                 )
             })
         })
+        .chain(self.backdrop_detail.as_deref().and_then(|value| {
+            (!BACKDROP_DETAILS.contains(&value.trim().to_ascii_lowercase().as_str())).then(|| {
+                format!(
+                    "unknown theme.backdrop_detail = {value:?}; using \"normal\"; valid values: normal, high"
+                )
+            })
+        }))
         .collect()
     }
 }
+
+/// Values accepted by `[theme] backdrop_detail`.
+const BACKDROP_DETAILS: &[&str] = &["normal", "high"];
 
 /// Per-token color overrides. All fields optional — only set what you want to change.
 #[derive(Debug, Clone, Default, Deserialize)]
