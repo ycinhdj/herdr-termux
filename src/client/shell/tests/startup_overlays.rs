@@ -1152,6 +1152,72 @@ fn current_release_notes_use_whats_new_without_attention_badge() {
 }
 
 #[test]
+fn client_settings_backdrop_previews_and_restores_on_escape() {
+    let dir = std::env::temp_dir().join(format!("herdr-settings-backdrop-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("backdrops")).unwrap();
+    crate::client::shell::backdrop_image::write_test_gif(&dir.join("backdrops/city.gif"));
+    let mut config = ClientShellConfig::from_config(&Config::default());
+    config.local_config_path = dir.join("config.toml");
+    let mut state = ClientShellState::new(config);
+    state.set_snapshot(Box::new(snapshot()));
+    state.set_pane_surface(surface());
+
+    state.open_settings_overlay();
+    state.handle_input_bytes(b"\t");
+    let Some(ClientShellOverlay::Settings(settings)) = state.overlay.as_ref() else {
+        panic!("settings overlay should stay open");
+    };
+    assert_eq!(settings.section, ClientSettingsSection::Backdrop);
+    assert_eq!(settings.backdrop_choices, ["off", "city"]);
+    assert_eq!(settings.selected, 0);
+
+    state.handle_input_bytes(b"j");
+    assert_eq!(state.config.backdrop.name, "city");
+    assert!(state.config.backdrop.source.is_some());
+    let frame = state.compose(106, 30).expect("frame with backdrop");
+    assert!(frame.cells.iter().any(|cell| cell.symbol == "\u{2580}"));
+
+    state.handle_input_bytes(b"\x1b");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(state.overlay.is_none());
+    assert_eq!(state.config.backdrop.name, "off");
+    assert!(state.config.backdrop.source.is_none());
+}
+
+#[test]
+fn backdrop_frame_only_advances_on_ticks_and_holds_after_input() {
+    let gif = std::env::temp_dir().join(format!("herdr-backdrop-clock-{}.gif", std::process::id()));
+    crate::client::shell::backdrop_image::write_test_gif(&gif);
+    let mut config = ClientShellConfig::from_config(&Config::default());
+    config.backdrop = config
+        .backdrop
+        .with_source(gif.to_str().unwrap(), None, None)
+        .0;
+    let _ = std::fs::remove_file(&gif);
+    assert!(config.backdrop.source.is_some());
+    let mut state = ClientShellState::new(config);
+    state.set_snapshot(Box::new(snapshot()));
+    state.set_pane_surface(surface());
+    let start = std::time::Instant::now();
+
+    assert!(state.tick_backdrop(start + std::time::Duration::from_secs(1)));
+    let first = state.compose(106, 30).expect("frame");
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    let again = state.compose(106, 30).expect("frame");
+    assert!(
+        first.frame.cells == again.frame.cells,
+        "renders between ticks reuse the scene"
+    );
+
+    let input_at = std::time::Instant::now();
+    state.handle_input_bytes(b"x");
+    let after_input = std::time::Instant::now();
+    assert!(!state.tick_backdrop(input_at + std::time::Duration::from_millis(500)));
+    assert!(state.tick_backdrop(after_input + crate::client::shell::backdrop::INPUT_HOLD));
+}
+
+#[test]
 fn client_settings_preview_restore_and_endpoint_integrations_are_owned_by_overlay() {
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
     state.set_snapshot(Box::new(snapshot()));
@@ -1196,7 +1262,7 @@ fn client_settings_preview_restore_and_endpoint_integrations_are_owned_by_overla
 
     state.open_settings_overlay();
     state.compose(106, 30).expect("settings overlay");
-    for _ in 0..3 {
+    for _ in 0..4 {
         let next = state.handle_input_bytes(b"\t");
         assert!(next.actions.is_empty());
     }

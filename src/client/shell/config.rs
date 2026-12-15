@@ -134,6 +134,12 @@ impl ClientShellState {
 
 impl ClientShellConfig {
     pub(crate) fn from_config(config: &Config) -> Self {
+        let local_config_path = crate::config::config_path();
+        let (backdrop, backdrop_diagnostic) = super::backdrop::BackdropConfig::from_theme(
+            &config.theme,
+            local_config_path.parent(),
+            None,
+        );
         let theme_runtime = crate::app::client_theme_runtime_from_config(config);
         Self {
             sidebar_width: config.ui.sidebar_width,
@@ -158,6 +164,7 @@ impl ClientShellConfig {
             theme_name: theme_runtime.manual_name.clone(),
             theme_runtime,
             palette: crate::app::client_palette_from_config(config),
+            backdrop,
             keybinds: config
                 .live_keybinds_with_diagnostics()
                 .map(|(keybinds, _diagnostics)| keybinds)
@@ -177,16 +184,20 @@ impl ClientShellConfig {
             switch_ascii_input_source_in_prefix: config
                 .experimental
                 .switch_ascii_input_source_in_prefix,
-            local_config_path: crate::config::config_path(),
+            local_config_path,
             preferences_path: None,
             preferences: preferences::ClientChromePreferences::default(),
-            startup_config_diagnostic: None,
+            startup_config_diagnostic: backdrop_diagnostic,
             startup_onboarding: false,
         }
     }
 
     pub(crate) fn with_startup_config_diagnostic(mut self, diagnostic: Option<String>) -> Self {
-        self.startup_config_diagnostic = diagnostic;
+        // Keep a backdrop error found while building the config.
+        self.startup_config_diagnostic = match (diagnostic, self.startup_config_diagnostic.take()) {
+            (Some(loaded), Some(backdrop)) => Some(format!("{loaded}\n{backdrop}")),
+            (loaded, backdrop) => loaded.or(backdrop),
+        };
         self
     }
 
@@ -396,6 +407,13 @@ impl ClientShellConfig {
             self.theme_runtime = crate::app::client_theme_runtime_from_config(config);
             self.theme_name = self.theme_runtime.manual_name.clone();
             self.palette = crate::app::client_palette_from_config(config);
+            let (backdrop, diagnostic) = super::backdrop::BackdropConfig::from_theme(
+                &config.theme,
+                self.local_config_path.parent(),
+                Some(&self.backdrop),
+            );
+            self.backdrop = backdrop;
+            diagnostics.extend(diagnostic);
         }
         if !invalid_section("experimental") {
             self.switch_ascii_input_source_in_prefix =

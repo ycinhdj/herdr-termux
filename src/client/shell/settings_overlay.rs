@@ -158,6 +158,9 @@ pub(super) fn render_settings_overlay(
                 choice_hits.push((rect, index));
             }
         }
+        ClientSettingsSection::Backdrop => {
+            render_backdrop_section(buffer, content, settings, palette, &mut choice_hits);
+        }
         ClientSettingsSection::Indicators => {
             render_choice_section(
                 buffer,
@@ -291,6 +294,61 @@ fn render_choice_section(
         }
         let rect = Rect::new(area.x, y, area.width, 1);
         draw_choice(buffer, rect, choice, index == selected, false, palette);
+        hits.push((rect, index));
+    }
+}
+
+fn render_backdrop_section(
+    buffer: &mut Buffer,
+    area: Rect,
+    settings: &ClientSettingsOverlay,
+    palette: &Palette,
+    hits: &mut Vec<(Rect, usize)>,
+) {
+    put_text(
+        buffer,
+        area.x,
+        area.y,
+        area.width,
+        "backdrop",
+        Style::default()
+            .fg(palette.text)
+            .bg(palette.panel_bg)
+            .add_modifier(Modifier::BOLD),
+    );
+    put_text(
+        buffer,
+        area.x,
+        area.y + 1,
+        area.width,
+        "animated scene behind empty space · add GIF/PNG files to backdrops/",
+        Style::default().fg(palette.overlay1).bg(palette.panel_bg),
+    );
+    let list = Rect::new(
+        area.x,
+        area.y.saturating_add(3),
+        area.width,
+        area.height.saturating_sub(3),
+    );
+    let visible = usize::from(list.height);
+    let scroll = settings.selected.saturating_sub(visible.saturating_sub(1));
+    for (row, (index, name)) in settings
+        .backdrop_choices
+        .iter()
+        .enumerate()
+        .skip(scroll)
+        .take(visible)
+        .enumerate()
+    {
+        let rect = Rect::new(list.x, list.y + row as u16, list.width, 1);
+        draw_choice(
+            buffer,
+            rect,
+            name,
+            index == settings.selected,
+            super::super::backdrop::same_name(name, &settings.original_backdrop.name),
+            palette,
+        );
         hits.push((rect, index));
     }
 }

@@ -13,6 +13,13 @@ fn theme_index(name: &str) -> usize {
         .unwrap_or(0)
 }
 
+fn backdrop_index(choices: &[String], name: &str) -> usize {
+    choices
+        .iter()
+        .position(|choice| super::backdrop::same_name(choice, name))
+        .unwrap_or(0)
+}
+
 fn indicator_index(style: crate::config::StatusIndicatorStyle) -> usize {
     usize::from(style == crate::config::StatusIndicatorStyle::Symbols)
 }
@@ -33,12 +40,23 @@ pub(super) fn integration_needs_install(info: &crate::api::schema::IntegrationIn
 
 impl ClientShellState {
     pub(super) fn open_settings_overlay(&mut self) {
+        let mut backdrop_choices = super::backdrop::choices(self.config.local_config_path.parent());
+        let current_backdrop = &self.config.backdrop.name;
+        if !backdrop_choices
+            .iter()
+            .any(|choice| super::backdrop::same_name(choice, current_backdrop))
+        {
+            // A path set by hand stays selectable so the ✓ can mark it.
+            backdrop_choices.push(current_backdrop.clone());
+        }
         self.overlay = Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
             section: ClientSettingsSection::Theme,
             selected: theme_index(&self.config.theme_name),
             original_theme_name: self.config.theme_name.clone(),
             original_palette: self.config.palette.clone(),
             theme_preview: None,
+            backdrop_choices,
+            original_backdrop: self.config.backdrop.clone(),
             integrations: Vec::new(),
             integration_messages: Vec::new(),
             loading_integrations: false,
@@ -49,6 +67,12 @@ impl ClientShellState {
     fn selected_index_for_settings_section(&self, section: ClientSettingsSection) -> usize {
         match section {
             ClientSettingsSection::Theme => theme_index(&self.config.theme_name),
+            ClientSettingsSection::Backdrop => match self.overlay.as_ref() {
+                Some(ClientShellOverlay::Settings(settings)) => {
+                    backdrop_index(&settings.backdrop_choices, &self.config.backdrop.name)
+                }
+                _ => 0,
+            },
             ClientSettingsSection::Indicators => indicator_index(self.config.status_indicators),
             ClientSettingsSection::Sound => usize::from(!self.config.sound_enabled),
             ClientSettingsSection::Toast => toast_index(self.config.toast_delivery),
@@ -98,6 +122,7 @@ impl ClientShellState {
         match self.overlay.as_ref() {
             Some(ClientShellOverlay::Settings(settings)) => match settings.section {
                 ClientSettingsSection::Theme => crate::config::THEME_NAMES.len(),
+                ClientSettingsSection::Backdrop => settings.backdrop_choices.len(),
                 ClientSettingsSection::Indicators | ClientSettingsSection::Sound => 2,
                 ClientSettingsSection::Toast => 4,
                 ClientSettingsSection::Integrations => settings.integrations.len(),
@@ -117,9 +142,7 @@ impl ClientShellState {
         }
         settings.selected = (settings.selected as isize + delta)
             .clamp(0, count.saturating_sub(1) as isize) as usize;
-        if settings.section == ClientSettingsSection::Theme {
-            self.preview_selected_theme();
-        }
+        self.preview_settings_choice();
     }
 
     pub(super) fn select_settings_choice(&mut self, index: usize) {
@@ -129,14 +152,43 @@ impl ClientShellState {
                 settings.selected = index.min(count - 1);
             }
         }
-        if matches!(
-            self.overlay,
-            Some(ClientShellOverlay::Settings(ClientSettingsOverlay {
-                section: ClientSettingsSection::Theme,
-                ..
-            }))
-        ) {
-            self.preview_selected_theme();
+        self.preview_settings_choice();
+    }
+
+    /// Shows the highlighted theme or backdrop right away; Esc restores both.
+    fn preview_settings_choice(&mut self) {
+        match self.overlay.as_ref() {
+            Some(ClientShellOverlay::Settings(settings)) => match settings.section {
+                ClientSettingsSection::Theme => self.preview_selected_theme(),
+                ClientSettingsSection::Backdrop => self.preview_selected_backdrop(),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    fn preview_selected_backdrop(&mut self) {
+        let Some(ClientShellOverlay::Settings(settings)) = self.overlay.as_ref() else {
+            return;
+        };
+        let Some(name) = settings.backdrop_choices.get(settings.selected) else {
+            return;
+        };
+        if super::backdrop::same_name(name, &self.config.backdrop.name) {
+            return;
+        }
+        if super::backdrop::same_name(name, &settings.original_backdrop.name) {
+            self.config.backdrop = settings.original_backdrop.clone();
+            return;
+        }
+        let (backdrop, diagnostic) = self.config.backdrop.with_source(
+            name,
+            self.config.local_config_path.parent(),
+            Some(&self.config.backdrop),
+        );
+        self.config.backdrop = backdrop;
+        if let Some(diagnostic) = diagnostic {
+            self.set_endpoint_error(diagnostic);
         }
     }
 
@@ -162,6 +214,7 @@ impl ClientShellState {
         };
         self.config.theme_name = settings.original_theme_name;
         self.config.palette = settings.original_palette;
+        self.config.backdrop = settings.original_backdrop;
     }
 
     fn save_settings_edit(
@@ -198,6 +251,14 @@ impl ClientShellState {
                     return;
                 };
                 if self.save_settings_edit(crate::config::ConfigEdit::Theme(name), outcome) {
+                    self.overlay = None;
+                }
+            }
+            ClientSettingsSection::Backdrop => {
+                let Some(name) = settings.backdrop_choices.get(selected).cloned() else {
+                    return;
+                };
+                if self.save_settings_edit(crate::config::ConfigEdit::Backdrop(&name), outcome) {
                     self.overlay = None;
                 }
             }

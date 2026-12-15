@@ -1,6 +1,7 @@
 #[derive(Clone, Copy)]
 pub(crate) enum ConfigEdit<'a> {
     Theme(&'a str),
+    Backdrop(&'a str),
     StatusIndicators(super::StatusIndicatorStyle),
     Sound(bool),
     ToastDelivery(super::ToastDelivery),
@@ -10,6 +11,7 @@ impl ConfigEdit<'_> {
     pub(crate) fn description(self) -> &'static str {
         match self {
             Self::Theme(_) => "theme",
+            Self::Backdrop(_) => "backdrop",
             Self::StatusIndicators(_) => "status indicators",
             Self::Sound(_) => "sound setting",
             Self::ToastDelivery(_) => "toast setting",
@@ -23,6 +25,12 @@ impl ConfigEdit<'_> {
                     super::upsert_section_value(content, "theme", "name", &format!("\"{name}\""));
                 super::upsert_section_bool(&content, "theme", "auto_switch", false)
             }
+            Self::Backdrop(name) => super::upsert_section_value(
+                content,
+                "theme",
+                "backdrop",
+                &toml::Value::String(name.to_owned()).to_string(),
+            ),
             Self::StatusIndicators(style) => super::upsert_section_value(
                 content,
                 "ui",
@@ -77,6 +85,23 @@ pub(crate) fn write_edit(edit: ConfigEdit<'_>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backdrop_edit_writes_a_quoted_theme_key() {
+        let content = "[theme]\nname = \"tokyo-night\"\n\n[theme.custom]\naccent = \"#ff2a6d\"\n";
+        let written = ConfigEdit::Backdrop("my \"city\"").apply(content);
+        let parsed: toml::Value = toml::from_str(&written).unwrap();
+        assert_eq!(parsed["theme"]["backdrop"].as_str(), Some("my \"city\""));
+        assert_eq!(
+            parsed["theme"]["custom"]["accent"].as_str(),
+            Some("#ff2a6d")
+        );
+        assert!(parsed["theme"]["custom"].get("backdrop").is_none());
+
+        let replaced = ConfigEdit::Backdrop("off").apply(&written);
+        let parsed: toml::Value = toml::from_str(&replaced).unwrap();
+        assert_eq!(parsed["theme"]["backdrop"].as_str(), Some("off"));
+    }
 
     #[test]
     fn update_file_at_does_not_move_a_leading_bom_into_the_file() {

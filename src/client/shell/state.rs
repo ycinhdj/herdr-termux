@@ -35,6 +35,7 @@ pub(crate) struct ClientShellConfig {
     pub(super) theme_name: String,
     pub(super) theme_runtime: crate::app::state::ThemeRuntimeConfig,
     pub(super) palette: Palette,
+    pub(super) backdrop: super::backdrop::BackdropConfig,
     pub(super) keybinds: LiveKeybindConfig,
     pub(super) local_keys: crate::config::KeysConfig,
     pub(super) keybinding_source: ClientShellKeybindingSource,
@@ -384,6 +385,7 @@ pub(super) struct ClientGlobalMenuOverlay {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ClientSettingsSection {
     Theme,
+    Backdrop,
     Indicators,
     Sound,
     Toast,
@@ -393,6 +395,7 @@ pub(super) enum ClientSettingsSection {
 impl ClientSettingsSection {
     pub(super) const ALL: &[Self] = &[
         Self::Theme,
+        Self::Backdrop,
         Self::Indicators,
         Self::Sound,
         Self::Toast,
@@ -402,6 +405,7 @@ impl ClientSettingsSection {
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Theme => "theme",
+            Self::Backdrop => "backdrop",
             Self::Indicators => "indicators",
             Self::Sound => "sound",
             Self::Toast => "toasts",
@@ -417,6 +421,9 @@ pub(super) struct ClientSettingsOverlay {
     pub(super) original_theme_name: String,
     pub(super) original_palette: Palette,
     pub(super) theme_preview: Option<String>,
+    /// Backdrops that can be picked, read once when the overlay opens.
+    pub(super) backdrop_choices: Vec<String>,
+    pub(super) original_backdrop: super::backdrop::BackdropConfig,
     pub(super) integrations: Vec<crate::api::schema::IntegrationInfo>,
     pub(super) integration_messages: Vec<String>,
     pub(super) loading_integrations: bool,
@@ -896,6 +903,15 @@ pub(crate) struct ClientShellState {
     pub(super) last_composed_size: Option<(u16, u16)>,
     pub(super) last_composed_at: Option<std::time::Instant>,
     pub(super) selection_repaint_deadline: Option<std::time::Instant>,
+    pub(super) backdrop_epoch: std::time::Instant,
+    pub(super) backdrop_deadline: Option<std::time::Instant>,
+    /// Scene time painted by every compose; it only moves on backdrop ticks, so
+    /// renders between ticks (pane output, scrolling) reuse the same frame.
+    pub(super) backdrop_clock: std::time::Duration,
+    /// While the user types or scrolls the scene holds still, keeping full
+    /// repaints out of the way of interactive output.
+    pub(super) backdrop_hold_until: Option<std::time::Instant>,
+    pub(super) backdrop_cache: super::backdrop::BackdropCache,
     pub(super) hits: ShellHitMap,
     pub(super) endpoints: Vec<ClientShellEndpoint>,
     pub(super) active_endpoint_id: ClientEndpointId,
@@ -1070,6 +1086,11 @@ impl ClientShellState {
             last_composed_size: None,
             last_composed_at: None,
             selection_repaint_deadline: None,
+            backdrop_epoch: std::time::Instant::now(),
+            backdrop_deadline: None,
+            backdrop_clock: std::time::Duration::ZERO,
+            backdrop_hold_until: None,
+            backdrop_cache: Default::default(),
             hits: ShellHitMap::default(),
             endpoints: vec![local_endpoint()],
             active_endpoint_id: ClientEndpointId::Local,
@@ -1879,11 +1900,41 @@ impl ClientShellState {
         false
     }
 
+    pub(crate) fn tick_backdrop(&mut self, now: std::time::Instant) -> bool {
+        let Some(interval) = self.config.backdrop.frame_interval() else {
+            self.backdrop_deadline = None;
+            return false;
+        };
+        if let Some(hold) = self.backdrop_hold_until {
+            if now < hold {
+                self.backdrop_deadline = Some(hold);
+                return false;
+            }
+            self.backdrop_hold_until = None;
+        }
+        match self.backdrop_deadline {
+            Some(deadline) if now < deadline => false,
+            _ => {
+                self.backdrop_clock = now.saturating_duration_since(self.backdrop_epoch);
+                self.backdrop_deadline = Some(now + interval);
+                true
+            }
+        }
+    }
+
+    /// Pauses the backdrop animation briefly after user input.
+    pub(crate) fn hold_backdrop(&mut self, now: std::time::Instant) {
+        if self.config.backdrop.frame_interval().is_some() {
+            self.backdrop_hold_until = Some(now + super::backdrop::INPUT_HOLD);
+        }
+    }
+
     pub(crate) fn timer_delay(&self, now: std::time::Instant) -> std::time::Duration {
         let default = std::time::Duration::from_millis(100);
         self.selection_autoscroll_deadline
             .into_iter()
             .chain(self.selection_repaint_deadline)
+            .chain(self.backdrop_deadline)
             .min()
             .map(|deadline| deadline.saturating_duration_since(now).min(default))
             .unwrap_or(default)
