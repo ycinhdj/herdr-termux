@@ -131,6 +131,13 @@ fn monitor_host_shutdown(
     None
 }
 
+/// Whether the host terminal can show a frame half-painted. Termux, the terminal on Android,
+/// has no synchronized output and redraws between reads of a large frame, so a native cursor
+/// that is hidden while cells are written visibly flickers on every animation frame.
+pub(crate) fn host_terminal_shows_partial_frames() -> bool {
+    cfg!(target_os = "android")
+}
+
 #[cfg(not(windows))]
 pub(crate) fn host_shutdown_in_progress() -> bool {
     false
