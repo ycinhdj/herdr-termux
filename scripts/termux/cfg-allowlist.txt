@@ -4,6 +4,8 @@
 # platform/mod.rs: the no-op shutdown/power monitors Android relies on instead.
 # platform/linux.rs also gates the logind power monitor (same reason as shutdown).
 src/update.rs	} else if cfg!(target_os = "linux") {
+# remote/attach.rs: android reports its own OS so a linux remote never gets this binary.
+src/remote/attach.rs	} else if cfg!(target_os = "linux") {
 src/platform/linux.rs	#[cfg(target_os = "linux")]
 src/platform/mod.rs	#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 src/platform/mod.rs	#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]

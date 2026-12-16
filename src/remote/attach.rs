@@ -322,7 +322,13 @@ impl RemotePlatform {
     }
 
     fn local() -> Self {
-        let os = if cfg!(any(target_os = "linux", target_os = "android")) {
+        // An Android build links against bionic and Termux libraries, so it
+        // must never be offered as the binary for a Linux remote of the same
+        // architecture; "android" matches no remote platform and makes such a
+        // remote take the release asset instead.
+        let os = if cfg!(target_os = "android") {
+            "android"
+        } else if cfg!(target_os = "linux") {
             "linux"
         } else if cfg!(target_os = "macos") {
             "macos"
@@ -6073,6 +6079,24 @@ function Get-Process {
             "--expected-protocol {CURRENT_PROTOCOL} --expected-version {}",
             current_version()
         )));
+    }
+
+    #[test]
+    fn android_client_never_seeds_a_linux_remote() {
+        let local = RemotePlatform::local();
+        if !cfg!(target_os = "android") {
+            assert_ne!(local.os, "android");
+            return;
+        }
+
+        assert_eq!(local.os, "android");
+        for (os, arch) in [("Linux", "aarch64"), ("Linux", "x86_64")] {
+            let Some(remote) = RemotePlatform::from_uname(os, arch) else {
+                panic!("{os} {arch} should be a supported remote");
+            };
+            assert_ne!(remote, local);
+            assert!(!local_binary_can_seed_remote(&remote));
+        }
     }
 
     #[test]
