@@ -1899,6 +1899,22 @@ impl ClientShellState {
         false
     }
 
+    /// Whether the configured backdrop repaints on its own, even while input holds it.
+    pub(crate) fn backdrop_animates(&self) -> bool {
+        self.config.backdrop.frame_interval().is_some()
+    }
+
+    /// Shows a tiny animated backdrop, or none.
+    #[cfg(test)]
+    pub(crate) fn set_animated_backdrop_for_test(&mut self, animated: bool) {
+        self.config.backdrop.source = animated.then(|| {
+            std::sync::Arc::new(super::backdrop_image::BackdropImage::blinking(
+                [255, 0, 0, 255],
+                [0, 0, 255, 255],
+            ))
+        });
+    }
+
     pub(crate) fn tick_backdrop(&mut self, now: std::time::Instant) -> bool {
         let Some(interval) = self.config.backdrop.frame_interval() else {
             self.backdrop_deadline = None;

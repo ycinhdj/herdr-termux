@@ -424,6 +424,14 @@ pub(super) fn should_draw_host_cursor(mode: crate::config::HostCursorModeConfig)
     }
 }
 
+/// Whether `auto` should draw the cursor while an animated backdrop repaints the screen.
+pub(super) fn should_draw_host_cursor_while_animating(
+    mode: crate::config::HostCursorModeConfig,
+) -> bool {
+    mode == crate::config::HostCursorModeConfig::Auto
+        && crate::platform::host_terminal_shows_partial_frames()
+}
+
 #[cfg(windows)]
 #[derive(Default)]
 pub(super) struct WindowsVirtualTerminalInputSetup {
