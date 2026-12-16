@@ -30,6 +30,7 @@ First run: about 10–15 min on a recent phone. Later runs are incremental. The 
 | `platform/linux.rs`: logind shutdown hook stays `linux`-only | Android has no system D-Bus; `platform/mod.rs`'s no-op is used instead |
 | `update.rs`: Android reports OS `android` | stops `herdr update` from replacing this build with the glibc `linux-aarch64` release |
 | `platform/linux.rs`: ppid-scan fallback for child processes | Android kernels lack `CONFIG_PROC_CHILDREN` (no `/proc/<pid>/task/<tid>/children`), so agents behind wrappers were invisible |
+| `remote/attach.rs`: the local platform is `android`, not `linux` | otherwise `herdr --remote` to an `aarch64` Linux host offers to install this bionic binary there (it matched `linux-aarch64`); now such hosts get upstream's release asset |
 | `platform/unix_common.rs`: SSH control sockets in `$HOME/.h` | no root-owned sticky `/tmp` on Android, and Termux paths overflow the 103-byte socket path budget |
 
 ## Known test noise on Android

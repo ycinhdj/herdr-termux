@@ -40,7 +40,7 @@ Everything else works as upstream documents: [quick start](https://herdr.dev/doc
 ## what's different on Termux
 
 - **Updating:** `herdr update` is disabled on Android, because the upstream release is a glibc binary that can't run here. Re-run the install command instead.
-- **Remote machines:** `herdr --remote` keeps its SSH control sockets in `~/.h`. Android has no shared `/tmp`, and Termux paths are too long for socket names.
+- **Remote machines:** the phone can attach to herdr on your other machines over SSH: `herdr --remote user@host`, or save one with `herdr machine add user@host` so it shows in the sidebar next to Local. Needs `pkg install openssh`. When the remote has no matching herdr yet, herdr offers to install upstream's release for that host (Linux, macOS or Windows). It never copies the phone's own Android build, which can't run there. SSH control sockets live in `~/.h`, because Android has no shared `/tmp` and Termux paths are too long for socket names.
 - **Host shutdown and sleep hooks:** upstream listens to logind (D-Bus) to save session state before the machine shuts down or sleeps. Android has no D-Bus, so those hooks are left out; everything else about session state is unchanged.
 - **Requirements:** Android 10+ (API 29) on any Termux architecture: `aarch64` (nearly every phone), `arm` (older 32-bit phones), `x86_64` and `i686` (Chromebooks, emulators). Only `aarch64` is tested on real hardware; the others are built and link-checked by CI.
 
