@@ -394,6 +394,16 @@ impl BackdropImage {
             min_delay_ms: 0,
         }
     }
+
+    /// A one-pixel animation that alternates two colours every 100 ms.
+    pub(crate) fn blinking(first: Rgba, second: Rgba) -> Self {
+        Self {
+            frames: vec![vec![first], vec![second]],
+            ends_ms: vec![100, 200],
+            min_delay_ms: 100,
+            ..Self::still(1, 1, vec![first])
+        }
+    }
 }
 
 /// Writes a small two-frame animated GIF, for tests that load files.

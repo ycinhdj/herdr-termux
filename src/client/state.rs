@@ -78,6 +78,10 @@ pub(super) struct ClientState {
     /// Latest explicit Local selection awaiting this client's replacement Local connection.
     pub(super) deferred_local_activation: Option<endpoint::EndpointActivationIntent>,
     pub(super) draw_host_cursor: bool,
+    /// `auto` on terminals that show half-painted frames: draw the cursor while a backdrop animates.
+    pub(super) draw_host_cursor_while_animating: bool,
+    /// Whether the last presented frame drew the cursor; a change forces a full repaint.
+    pub(super) drawn_cursor_active: bool,
     pub(super) detached_process_children: Vec<std::process::Child>,
     pub(super) shell: Option<shell::ClientShellState>,
 }
@@ -139,6 +143,8 @@ impl ClientState {
             presentation_frozen: false,
             deferred_local_activation: None,
             draw_host_cursor: false,
+            draw_host_cursor_while_animating: false,
+            drawn_cursor_active: false,
             detached_process_children: Vec::new(),
             shell: Some(shell::ClientShellState::new(
                 shell::ClientShellConfig::from_config(&crate::config::Config::default()),
@@ -322,10 +328,27 @@ impl ClientState {
         let _ = stdout.flush();
     }
 
+    /// Whether the next frame draws the cursor as cell content instead of using the host cursor.
+    /// Switching modes forces a full repaint so no stale drawn cursor cell survives.
+    fn refresh_drawn_cursor(&mut self) -> bool {
+        let drawn = self.draw_host_cursor
+            || (self.draw_host_cursor_while_animating
+                && self
+                    .shell
+                    .as_ref()
+                    .is_some_and(shell::ClientShellState::backdrop_animates));
+        if drawn != self.drawn_cursor_active {
+            self.drawn_cursor_active = drawn;
+            self.repaint_pending = true;
+        }
+        drawn
+    }
+
     pub(super) fn present_surface_patch(
         &mut self,
         patch: shell::ClientComposedSurfacePatch,
     ) -> io::Result<bool> {
+        let drawn_cursor = self.refresh_drawn_cursor();
         if self.presentation_frozen
             || self.repaint_pending
             || (self.kitty_graphics_enabled && !self.pending_native_cleanup.is_empty())
@@ -333,7 +356,7 @@ impl ClientState {
             crate::render_prof::event("client_surface_patch.fallback.repaint");
             return Ok(false);
         }
-        let rows = if self.draw_host_cursor {
+        let rows = if drawn_cursor {
             let Some(rows) = self
                 .blit_encoder
                 .patch_rows_with_drawn_cursor(&patch.rows, patch.cursor.as_ref())
@@ -348,7 +371,7 @@ impl ClientState {
         let encode_started = crate::render_prof::timer();
         let Some(encoded) =
             self.blit_encoder
-                .encode_patch(&rows, patch.cursor.clone(), self.draw_host_cursor)
+                .encode_patch(&rows, patch.cursor.clone(), drawn_cursor)
         else {
             crate::render_prof::event("client_surface_patch.fallback.encode");
             return Ok(false);
@@ -561,6 +584,7 @@ impl ClientState {
         if self.presentation_frozen {
             return false;
         }
+        let drawn_cursor = self.refresh_drawn_cursor();
         let frame_output::ComposedFrame {
             frame: mut frame_data,
             graphics,
@@ -570,12 +594,12 @@ impl ClientState {
         if self.shell_mouse_capture_preference {
             frame_data.hyperlinks.clear();
         }
-        let frame_data = if self.draw_host_cursor {
+        let frame_data = if drawn_cursor {
             render_ansi::frame_with_drawn_cursor(frame_data)
         } else {
             frame_data
         };
-        let encoded = if self.draw_host_cursor {
+        let encoded = if drawn_cursor {
             self.blit_encoder
                 .encode_with_suppressed_visible_cursor(&frame_data, self.repaint_pending)
         } else {
@@ -589,6 +613,48 @@ impl ClientState {
         self.blit_encoder.commit(frame_data, encoded);
         self.repaint_pending = false;
         true
+    }
+}
+
+#[cfg(test)]
+mod drawn_cursor_tests {
+    use super::*;
+
+    #[test]
+    fn auto_draws_the_cursor_only_while_a_backdrop_animates() {
+        let mut state = ClientState::test_new();
+        state.draw_host_cursor_while_animating = true;
+        assert!(!state.refresh_drawn_cursor());
+        assert!(!state.repaint_pending);
+
+        let shell = state.shell.as_mut().expect("test state has a shell");
+        shell.set_animated_backdrop_for_test(true);
+        assert!(state.refresh_drawn_cursor());
+        assert!(
+            state.repaint_pending,
+            "switching to a drawn cursor repaints"
+        );
+
+        state.repaint_pending = false;
+        assert!(state.refresh_drawn_cursor());
+        assert!(!state.repaint_pending, "staying drawn needs no repaint");
+
+        let shell = state.shell.as_mut().expect("test state has a shell");
+        shell.set_animated_backdrop_for_test(false);
+        assert!(!state.refresh_drawn_cursor());
+        assert!(
+            state.repaint_pending,
+            "returning to the host cursor repaints"
+        );
+    }
+
+    #[test]
+    fn animation_keeps_the_host_cursor_unless_auto_asks_to_draw() {
+        let mut state = ClientState::test_new();
+        let shell = state.shell.as_mut().expect("test state has a shell");
+        shell.set_animated_backdrop_for_test(true);
+        assert!(!state.refresh_drawn_cursor());
+        assert!(!state.repaint_pending);
     }
 }
 
